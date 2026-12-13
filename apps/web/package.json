@@ -1,0 +1,29 @@
+{
+  "name": "@fixora/web",
+  "version": "0.2.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "@fixora/shared": "0.2.0",
+    "lucide-react": "1.91.0",
+    "next": "16.5.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "24.19.5",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3"
+  }
+}

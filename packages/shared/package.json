@@ -1,0 +1,13 @@
+{
+  "name": "@fixora/shared",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./features": "./src/features.ts",
+    "./health": "./src/health.ts",
+    "./tokens": "./src/tokens.ts",
+    "./use-backend-health": "./src/use-backend-health.ts"
+  },
+  "peerDependencies": { "react": "19.3.0" }
+}

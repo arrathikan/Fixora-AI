@@ -28,7 +28,7 @@ The project aims to make low-risk troubleshooting easier for device owners, give
 | Fixora Local | English, Tamil and Sinhala support | Planned MVP in English. Reviewed Tamil and Sinhala support later |
 | Fixora Learn | Improve models and workflows using verified repair outcomes | Experimental research planned with separate consent |
 
-## Planned architecture
+## Product architecture
 
 ```mermaid
 flowchart LR
@@ -40,11 +40,11 @@ flowchart LR
     api <--> objects[("Private object storage")]
 ```
 
-FastAPI owns authorization, consent and repair progress. AI components propose observations and actions within an approved procedure. Application policy validates any guidance before it reaches the user. PostgreSQL owns durable state. The pilot uses a bounded WebSocket media path and starts with a single backend application. See the [architecture](docs/ARCHITECTURE.md) for the workflow and security boundaries.
+The planned FastAPI application will own authorization, consent and repair progress. AI components propose observations and actions within an approved procedure. Application policy validates any guidance before it reaches the user. PostgreSQL owns durable state. The pilot uses a bounded WebSocket media path and starts with a single backend application. See the [architecture](docs/ARCHITECTURE.md) for the workflow and security boundaries.
 
 | Area | Initial selection | Options for later stages |
 | --- | --- | --- |
-| Clients | Next.js, React, TypeScript and Tailwind CSS | React Native and Expo |
+| Clients | Next.js, React, TypeScript, Tailwind CSS, React Native and Expo | Native media and AR |
 | Backend | Python, FastAPI, Pydantic, SQLAlchemy and Alembic | Independently scaled workers where measurements justify them |
 | AI | Multimodal and speech adapters, curated RAG, typed orchestration | Gemini Live candidate for multimodal analysis. LangGraph, LangChain and MCP as needed. PyTorch, Scikit-learn, XGBoost, YOLO, OpenCV, SAM, SigLIP and Librosa for evaluation |
 | Data | PostgreSQL and private S3-compatible object storage | pgvector when search evaluation justifies it. PostGIS, Neo4j, Redis, MinIO or AWS S3 where appropriate |
@@ -67,6 +67,8 @@ ai/
   verification/  training/  evaluation/
 simulation/  iot/  datasets/
 infrastructure/  scripts/  docs/
+packages/
+  shared/
 .github/
   workflows/
 .editorconfig  .env.example  .gitignore
@@ -75,9 +77,9 @@ CONTRIBUTING.md  README.md  SECURITY.md
 
 ## Roadmap and current status
 
-**Step 1 is the repository foundation.** The repository contains documentation, directory placeholders and baseline configuration. Application code, CI jobs, infrastructure, AI integrations and model training are future work. No performance results are available.
+**Step 2 is the application foundation.** FastAPI exposes application health and version endpoints. The Next.js web client and Expo mobile client share design tokens and check the real backend. Repair, device and account screens describe planned functionality. Database infrastructure, authentication, live media and AI are scheduled in later stages.
 
-The [20-stage roadmap](docs/ROADMAP.md) begins with application scaffolding, database infrastructure and identity. It then adds the device passport, live media, manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
+The [20-stage roadmap](docs/ROADMAP.md) continues with database infrastructure and identity. It then adds the device passport, live media, manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
 
 - [Project vision](docs/PROJECT_VISION.md)
 - [Software requirements specification](docs/SRS.md)
@@ -86,3 +88,66 @@ The [20-stage roadmap](docs/ROADMAP.md) begins with application scaffolding, dat
 - [AI evaluation plan](docs/AI_EVALUATION.md)
 - [Contribution guide](CONTRIBUTING.md)
 - [Security reporting](SECURITY.md)
+
+## Local development on macOS
+
+Install Git, [Node.js 24 LTS](https://nodejs.org/en/download) (24.3 or newer), and [uv](https://docs.astral.sh/uv/getting-started/installation/). With `nvm`, run `nvm install` and `nvm use` at the repository root. uv selects Python 3.12 and can download it during setup.
+
+### Install
+
+From the repository root, copy the app-specific templates. Existing local configuration is kept.
+
+```sh
+cp -n backend/.env.example backend/.env
+cp -n apps/web/.env.example apps/web/.env.local
+cp -n apps/mobile/.env.example apps/mobile/.env.local
+uv sync --directory backend --locked --python 3.12
+npm ci
+```
+
+### Run
+
+Run each command from the repository root in its own terminal.
+
+| App | Command | Default |
+| --- | --- | --- |
+| FastAPI | `uv run --directory backend --locked python -m app` | http://127.0.0.1:8000 |
+| Next.js | `npm run dev --workspace @fixora/web` | http://localhost:3000 |
+| Expo | `npm run start --workspace @fixora/mobile -- --lan` | Metro on port 8081 |
+
+The API exposes `GET /health`, `GET /api/v1/health`, and `GET /api/v1/version`. Inspect [Swagger UI](http://127.0.0.1:8000/docs) locally and open either client's **Settings** to check the live backend. Production web builds embed the public API URL at build time. Restart a development server or rebuild an export after changing its client environment.
+
+| Location | Variable | Purpose |
+| --- | --- | --- |
+| Backend | `FIXORA_APP_NAME`, `FIXORA_APP_VERSION`, `FIXORA_ENV` | Application identity and development, test, or production environment |
+| Backend | `FIXORA_HOST`, `FIXORA_PORT`, `FIXORA_LOG_LEVEL` | Bind address, port, and structured application log threshold |
+| Backend | `FIXORA_CORS_ORIGINS` | JSON array of exact browser origins, including any non-default port |
+| Web | `NEXT_PUBLIC_API_BASE_URL` | HTTP(S) backend origin without a path |
+| Mobile | `EXPO_PUBLIC_API_BASE_URL` | HTTP(S) backend origin reachable from the emulator or device |
+
+The client URL variables are public and must never contain credentials. The backend accepts configured browser origins for read-only requests. The native client connects directly. For a different backend port, change `FIXORA_PORT` and both client URLs. For a different web port, pass `-- --port 3100` to the web command and add the exact web origin to `FIXORA_CORS_ORIGINS`. For a different Metro port, pass `--lan --port 8082` to the Expo command. Leave existing listeners running.
+
+### Test on an iPhone or Android phone
+
+1. Put the phone and Mac on the same trusted Wi-Fi network. Find the Mac's LAN IPv4 address in **System Settings → Wi-Fi → Details → TCP/IP**, or run `ipconfig getifaddr en0` if Wi-Fi uses that interface.
+2. Set `FIXORA_HOST=0.0.0.0` in `backend/.env` for the LAN test. Set `EXPO_PUBLIC_API_BASE_URL` in `apps/mobile/.env.local` to `http://<mac-lan-ip>:8000` (adjust the port if necessary). A phone's loopback address refers to the phone.
+3. Start or restart FastAPI and open `http://<mac-lan-ip>:8000/api/v1/health` from the phone's browser to verify reachability. Allow local-network access for Expo Go if prompted.
+4. Start Expo in LAN mode and open its QR code with a matching Expo Go SDK. On iPhone, sign the CLI and Expo Go into the same Expo account if prompted. Open **Profile → Settings** and choose **Check again** to verify the app connection. If it cannot connect, check that the Mac firewall permits the local connection and that the Wi-Fi network allows traffic between devices. [Expo device setup](https://docs.expo.dev/get-started/start-developing/)
+5. Restore `FIXORA_HOST=127.0.0.1` after the LAN test if you want the backend available only on the Mac. Use HTTPS for deployed environments.
+
+### Checks
+
+```sh
+uv run --directory backend --locked pytest
+uv run --directory backend --locked ruff check .
+uv run --directory backend --locked ruff format --check .
+npm test
+npm run lint --workspace @fixora/web
+npm run typecheck --workspace @fixora/web
+npm run build --workspace @fixora/web
+npm run typecheck --workspace @fixora/mobile
+npm run doctor --workspace @fixora/mobile
+npm run bundle:check --workspace @fixora/mobile
+```
+
+The [CI workflow](.github/workflows/application-checks.yml) uses the npm and uv lockfiles. Expo's bundle check exports JavaScript for Android and iOS. A native installation is tested separately with Expo Go or a simulator.

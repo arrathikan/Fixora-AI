@@ -1,0 +1,37 @@
+import { features } from "@fixora/shared/features";
+import { brand, radius, space, type } from "@fixora/shared/tokens";
+import { StyleSheet, Text, View } from "react-native";
+import { BackendBadge, HeroButton, Icon, NavCard, Screen, SectionTitle, StatusBadge } from "../../components/ui";
+
+export default function HomeScreen() {
+  return (
+    <Screen>
+      <View style={styles.hero}>
+        <Icon name="shield" color={brand.teal} size={32} />
+        <Text accessibilityRole="header" style={styles.title}>
+          Repair smarter.{"\n"}<Text style={styles.accent}>See the next step.</Text>
+        </Text>
+        <Text style={styles.description}>A repair copilot in development for guided troubleshooting and visible step checks.</Text>
+        <HeroButton href="/live-repair" title="Start Live Repair" />
+      </View>
+      <View style={styles.badges}>
+        <StatusBadge label="Development preview" />
+        <BackendBadge />
+      </View>
+      <View style={styles.links}>
+        <SectionTitle>Device workspace</SectionTitle>
+        <NavCard href="/my-devices" title="My Devices" summary={features["my-devices"].summary} icon="devices" />
+        <NavCard href="/repair-history" title="Repair History" summary={features["repair-history"].summary} icon="history" />
+      </View>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  hero: { padding: space.xl, backgroundColor: brand.navy, borderRadius: radius.xl, gap: space.lg },
+  title: { color: brand.white, fontSize: type.display - 4, fontWeight: type.bold, letterSpacing: -1.6 },
+  accent: { color: brand.teal },
+  description: { color: brand.ice, fontSize: type.body, lineHeight: 24 },
+  links: { gap: space.md },
+  badges: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+});

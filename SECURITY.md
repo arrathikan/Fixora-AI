@@ -2,7 +2,7 @@
 
 ## Supported status
 
-Fixora AI is at the repository foundation stage. There is currently no supported deployment or released software version. This policy covers reports about this repository and will be extended before public deployment.
+Fixora AI provides a development preview with an application health API and web and mobile navigation. There is currently no supported deployment or released software version. This policy covers reports about this repository and will be extended before public deployment.
 
 ## Report a concern privately
 

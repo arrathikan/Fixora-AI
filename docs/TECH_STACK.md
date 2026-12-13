@@ -1,6 +1,6 @@
 # Technology plan
 
-The selections below are planned dependencies. Add each when its roadmap stage needs it and record the supported versions in the corresponding lockfiles and build definitions.
+Step 2 installs FastAPI, Next.js, Expo and their validation tools. The following tables cover these selections and planned dependencies. Add later dependencies when their roadmap stages need them and record supported versions in the lockfiles.
 
 ## Selected MVP technologies
 
@@ -20,7 +20,7 @@ The selections below are planned dependencies. Add each when its roadmap stage n
 
 | Capability | Candidates and purpose | Adoption criterion or alternative |
 | --- | --- | --- |
-| Native clients | React Native and Expo for camera, audio and native interaction. | Confirm mobile permissions, transport and use cases. Keep a responsive web client for users who do not need native capabilities. |
+| Native clients | React Native and Expo for camera, audio and native interaction. | The Step 2 navigation preview uses Expo Router. Confirm mobile permissions and transport before adding capture. Keep a responsive web client for users who do not need native capabilities. |
 | Vision and visual guidance | OpenCV for image processing, YOLO for detection, SAM for segmentation, SigLIP for visual retrieval and similarity. Object tracking and temporal action recognition for persistent overlays and step evidence. | Compare with reviewed component templates and the pilot vision adapter on the same held-out cases. Review model and weight terms before use. |
 | Audio and predictive models | Librosa for acoustic preprocessing, Scikit-learn and XGBoost for classical baselines, PyTorch for learned vision, audio and multimodal models. | Begin with interpretable baselines. Add more complex models when held-out performance and operating cost justify them. |
 | Knowledge and reasoning | Neo4j for graph relationships, GraphRAG for evidence retrieval over those relationships, explainable AI techniques for interpretable attribution and uncertainty. | Compare with PostgreSQL relationships and lexical or vector RAG before requiring a separate store. |

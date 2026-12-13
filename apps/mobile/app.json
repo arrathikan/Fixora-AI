@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Fixora AI",
+    "slug": "fixora-ai",
+    "version": "0.2.0",
+    "scheme": "fixora-ai",
+    "platforms": ["android", "ios"],
+    "userInterfaceStyle": "automatic",
+    "plugins": ["expo-router"],
+    "ios": { "bundleIdentifier": "com.fixora.app" },
+    "android": { "package": "com.fixora.app" }
+  }
+}
