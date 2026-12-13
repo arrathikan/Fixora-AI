@@ -1,6 +1,6 @@
 # Architecture
 
-This is the planned architecture for the first functional release and its extension points. The [requirements](SRS.md) define observable behavior. The [roadmap](ROADMAP.md) determines when components enter the repository.
+This document describes the planned first functional release and its extension points. Step 2 provides the FastAPI health and version endpoints and Next.js and Expo preview clients. Both clients call the versioned application health endpoint using the shared typed client. The [requirements](SRS.md) define observable behavior. The [roadmap](ROADMAP.md) determines when components enter the repository.
 
 ## System architecture
 
@@ -35,8 +35,8 @@ flowchart LR
 | Location | Responsibility |
 | --- | --- |
 | [Web](../apps/web/) | Account and device UX, capture controls, session playback, visual overlays, citations and summary views. Browser state reconciles with the server's acknowledged state. |
-| [Mobile](../apps/mobile/) | Future native experience. Reuse application contracts and accessible interaction patterns. |
-| [Backend](../backend/) | FastAPI endpoints under `/v1`, live-session transport, consent, authorization, procedure eligibility, state transitions, summaries and persistence via repository interfaces. |
+| [Mobile](../apps/mobile/) | Expo navigation and connection preview. Reuse application contracts and accessible interaction patterns for future native live guidance. |
+| [Backend](../backend/) | FastAPI endpoints under `/api/v1`, live-session transport, consent, authorization, procedure eligibility, state transitions, summaries and persistence via repository interfaces. |
 | [AI](../ai/) | Injectable adapters for retrieval, model inference, audio, vision and evidence assessment. Return typed proposals and citations. Backend policy owns side effects and user-facing guidance. |
 | [Simulation](../simulation/) and [IoT](../iot/) | Future simulation assets and rules, and separate telemetry ingestion and device identity. Use versioned contracts with Passport and approved procedures. |
 | [Infrastructure](../infrastructure/) | Environment definitions, deployment, provider and secret configuration, monitoring and disaster recovery. |

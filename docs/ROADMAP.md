@@ -5,7 +5,7 @@ Each stage has prerequisites and an acceptance criterion. Dependencies refer to 
 | Stage | Deliverable | Depends on | Acceptance criteria |
 | --- | --- | --- | --- |
 | 1 | Project foundation | Repository inspection | Required layout and design documents exist. Links, diagrams, ignore rules and change scope are reviewed. |
-| 2 | Backend and frontend initialization | 1 | A minimal FastAPI application and Next.js web app start from documented commands. Their smoke checks run in CI. No device or AI features are required here. |
+| 2 | Backend and frontend initialization | 1 | FastAPI, Next.js and Expo start from documented commands. CI checks API health, the web build and Android and iOS bundle exports. No device or AI features are required here. |
 | 3 | Database infrastructure | 2 | Local PostgreSQL starts reproducibly. An initial migration applies to a clean store, and a tested rollback or recovery path exists. Test data is synthetic. |
 | 4 | Authentication and authorization | 2, 3 | Owners can register, sign in and sign out. Access tests cover token expiry and isolation between accounts. Covers FR-001 and NFR-001. |
 | 5 | Digital device passport | 3, 4 | An owner can save and view a device and its session history. Model eligibility and deletion behavior can be tested. Covers FR-002, FR-010 and FR-011. |
@@ -25,4 +25,4 @@ Each stage has prerequisites and an acceptance criterion. Dependencies refer to 
 | 19 | MLOps and AgentOps | 7, 8, 9, 11 | Track approved model, corpus, prompt and policy versions, cost and evaluation provenance. A failed quality gate blocks promotion and a rollback is tested. Train on repair outcomes only after consent and retention controls are validated. Covers FUT-006. |
 | 20 | Testing, security and public deployment | 4–11 for MVP. Relevant stages for any added capability. | Pass end-to-end, accessibility, security, privacy, safety, latency and cost gates. Exercise rollback, deletion and incident controls. Deploy only approved models, procedures, languages and regions. |
 
-Native clients and Tamil and Sinhala localization can start after stages 6 and 9 establish stable session and procedure contracts. Each requires its own eligibility, accessibility and safety review under FUT-001 before publication. Build tests into each stage. Stage 20 verifies that the integrated system and the operating procedures are ready for real users. [Release gates](AI_EVALUATION.md#release-gates)
+Native live guidance and Tamil and Sinhala localization can start after stages 6 and 9 establish stable session and procedure contracts. Each requires its own eligibility, accessibility and safety review under FUT-001 before publication. Build tests into each stage. Stage 20 verifies that the integrated system and the operating procedures are ready for real users. [Release gates](AI_EVALUATION.md#release-gates)
