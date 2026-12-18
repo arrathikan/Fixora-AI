@@ -1,0 +1,47 @@
+name: fixora
+
+services:
+  postgres:
+    build: ./infrastructure/postgres
+    image: fixora-postgres:17
+    container_name: ${FIXORA_POSTGRES_CONTAINER:-fixora-postgres}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    shm_size: 128mb
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: ${FIXORA_POSTGRES_DATABASE:-fixora_ai}
+      POSTGRES_USER: ${FIXORA_POSTGRES_USER:-fixora_admin}
+      POSTGRES_PASSWORD: ${FIXORA_POSTGRES_PASSWORD:?Generate PostgreSQL credentials first}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      FIXORA_DB_USER: ${FIXORA_DB_USER:-fixora_app}
+      FIXORA_DB_PASSWORD: ${FIXORA_DB_PASSWORD:?Generate PostgreSQL credentials first}
+      FIXORA_MIGRATION_DB_USER: ${FIXORA_MIGRATION_DB_USER:-fixora_migrator}
+      FIXORA_MIGRATION_DB_PASSWORD: ${FIXORA_MIGRATION_DB_PASSWORD:?Generate PostgreSQL credentials first}
+    ports:
+      - target: 5432
+        published: "${FIXORA_POSTGRES_PORT:-5435}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - database
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(PGCONNECT_TIMEOUT=2 PGPASSWORD="$$FIXORA_DB_PASSWORD"
+          psql -XAtq -h 127.0.0.1 -U "$$FIXORA_DB_USER" -d "$$POSTGRES_DB"
+          -c "SELECT count(*) = 2 FROM pg_extension WHERE extname IN ('vector', 'postgis')")" = t
+      interval: 5s
+      timeout: 4s
+      start_period: 15s
+      retries: 8
+
+networks:
+  database:
+
+volumes:
+  postgres_data:

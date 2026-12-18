@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the planned first functional release and its extension points. Step 2 provides the FastAPI health and version endpoints and Next.js and Expo preview clients. Both clients call the versioned application health endpoint using the shared typed client. The [requirements](SRS.md) define observable behavior. The [roadmap](ROADMAP.md) determines when components enter the repository.
+This document describes the planned first functional release and its extension points. Step 3 adds PostgreSQL 17 with pgvector and PostGIS, isolated bootstrap, migration, and runtime roles, async pooled sessions, and a separate database readiness endpoint. The Next.js and Expo previews continue using application liveness. [Database infrastructure](DATABASE.md) The [requirements](SRS.md) define observable behavior. The [roadmap](ROADMAP.md) determines when components enter the repository.
 
 ## System architecture
 
@@ -130,7 +130,7 @@ Vision analysis proposes a component identifier, frame timestamp, normalized ima
 | Store | Responsibilities |
 | --- | --- |
 | PostgreSQL | Authoritative owner and device mappings, consent, procedure metadata, session progress, summaries, review and deletion status. |
-| PostgreSQL search and later pgvector | Rebuildable search data for the approved corpus. Permission and applicability filters apply before ranking. |
+| PostgreSQL search and pgvector | Rebuildable search data for the approved corpus. Permission and applicability filters apply before ranking. |
 | Private S3-compatible storage | Approved source assets where rights permit. Apply encryption and restricted, audited access with separate lifecycle policies. Pilot user media is ephemeral. |
 | Redis, later if justified | Short-lived coordination, rate limits and connection metadata. PostgreSQL remains authoritative for durable state. |
 | Neo4j and PostGIS, later if justified | Graph relationships with source provenance and geospatial lookup for supported technician services, respectively. |

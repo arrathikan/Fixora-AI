@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp
@@ -7,17 +10,33 @@ from app.core.config import Settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from app.db.config import DatabaseSettings
+from app.db.session import Database
 from app.schemas.system import ErrorResponse
 
 
-def create_app(settings: Settings | None = None) -> ASGIApp:
+def create_app(
+    settings: Settings | None = None, database_settings: DatabaseSettings | None = None
+) -> ASGIApp:
     settings = settings or Settings()
     configure_logging(settings.log_level)
+
+    @asynccontextmanager
+    async def lifespan(api: FastAPI) -> AsyncIterator[None]:
+        db_settings = database_settings or DatabaseSettings()
+        database = Database(db_settings) if db_settings.password is not None else None
+        api.state.database = database
+        try:
+            yield
+        finally:
+            if database is not None:
+                await database.close()
 
     api = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        summary="Fixora AI application health and version interface",
+        summary="Fixora AI liveness, database readiness and version interface",
+        lifespan=lifespan,
         responses={500: {"model": ErrorResponse, "description": "Internal application error"}},
     )
     api.state.settings = settings

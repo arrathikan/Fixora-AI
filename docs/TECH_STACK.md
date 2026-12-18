@@ -1,6 +1,6 @@
 # Technology plan
 
-Step 2 installs FastAPI, Next.js, Expo and their validation tools. The following tables cover these selections and planned dependencies. Add later dependencies when their roadmap stages need them and record supported versions in the lockfiles.
+Step 3 adds PostgreSQL 17, pgvector 0.8.7, PostGIS 3.7.0, SQLAlchemy 2.0, Psycopg 3, and Alembic to the application foundation. The following tables cover these selections and planned dependencies. Add later dependencies when their roadmap stages need them and record supported versions in the lockfiles.
 
 ## Selected MVP technologies
 
@@ -8,13 +8,13 @@ Step 2 installs FastAPI, Next.js, Expo and their validation tools. The following
 | --- | --- | --- |
 | Web UI | Next.js, React, TypeScript and Tailwind CSS for account and passport views, camera controls, overlays and accessible guidance. | Reuse typed session state and component conventions across the web app. A Vite-based React SPA is viable when server rendering and routing conventions offer little value. |
 | API and domain | Python, FastAPI and Pydantic for HTTP and live-session contracts, validation and typed proposals. | Python shares tooling with the planned AI components. Django and Django REST Framework are viable if integrated administration and ORM become stronger requirements. |
-| Persistence | PostgreSQL, SQLAlchemy and Alembic for authoritative state, transactions, queries and migrations. | Ownership, versioned procedures and workflow transitions benefit from relational constraints. SQLite can support isolated tests where its transaction and locking differences are immaterial. PostgreSQL and pgvector use the PostgreSQL License. [PostgreSQL license](https://www.postgresql.org/about/licence/) · [pgvector license](https://github.com/pgvector/pgvector/blob/master/LICENSE) |
+| Persistence | PostgreSQL 17, SQLAlchemy asyncio, Psycopg 3, and Alembic for authoritative state, transactions, queries, and migrations. | Ownership, versioned procedures and workflow transitions benefit from relational constraints. SQLite can support isolated tests where its transaction and locking differences are immaterial. PostgreSQL and pgvector use the PostgreSQL License. [PostgreSQL license](https://www.postgresql.org/about/licence/) · [pgvector license](https://github.com/pgvector/pgvector/blob/master/LICENSE) |
 | Documents | A private S3-compatible object store for authorized manuals and versioned assets, with PostgreSQL metadata and lexical retrieval. | Durable objects sit behind scoped access. Select an approved local S3-compatible server, MinIO where applicable, or AWS S3 for the hosted setup. Storage operating costs and license terms are part of selection. |
 | Identity | OIDC for authentication, with Keycloak as a self-hosted candidate and a managed OIDC service as an alternative. | The application owns domain authorization. Evaluate hosted cost, support, operator workload and data region before selecting a deployment. |
 | Media | HTTPS plus authenticated WebSocket for pilot audio, sampled camera frames and typed events. | Uses the initial FastAPI deployment and enables policy mediation. Reassess for WebRTC if the pilot cannot meet latency or network resilience targets. |
 | AI and speech | Provider-neutral interfaces, with Gemini Live a candidate for streaming multimodal understanding and an approved text-to-speech adapter for checked step text. | Use typed observations and isolate media handling, cost and failure modes. Evaluate an alternative multimodal API or a self-hosted model alongside a speech-to-text and text-to-speech pipeline. [Gemini Live capabilities](https://aistudio.google.com/docs/live-api) |
 | Workflow and retrieval | Typed Python state machine, an approved source registry and model-filtered RAG. | Deterministic transitions support replay and audit. Consider LangGraph for durable multi-worker branching, LangChain for useful provider adapters and pgvector if semantic retrieval improves measured quality. |
-| Local and delivery tooling | Docker and Docker Compose once services need local orchestration, GitHub Actions for checks, and a managed environment such as AWS for the pilot. | Keep the development environment reproducible. Compare managed container and database services with self-managed hosting based on traffic, operations and costs. |
+| Local and delivery tooling | Docker Compose for the local PostgreSQL service, GitHub Actions for checks, and a managed environment such as AWS for the pilot. | Keep the development environment reproducible. Compare managed container and database services with self-managed hosting based on traffic, operations and costs. |
 
 ## Later and experimental dependencies
 

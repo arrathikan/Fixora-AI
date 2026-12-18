@@ -6,7 +6,7 @@ Each stage has prerequisites and an acceptance criterion. Dependencies refer to 
 | --- | --- | --- | --- |
 | 1 | Project foundation | Repository inspection | Required layout and design documents exist. Links, diagrams, ignore rules and change scope are reviewed. |
 | 2 | Backend and frontend initialization | 1 | FastAPI, Next.js and Expo start from documented commands. CI checks API health, the web build and Android and iOS bundle exports. No device or AI features are required here. |
-| 3 | Database infrastructure | 2 | Local PostgreSQL starts reproducibly. An initial migration applies to a clean store, and a tested rollback or recovery path exists. Test data is synthetic. |
+| 3 | Database infrastructure | 2 | Compose starts PostgreSQL 17 with pgvector and PostGIS. A restricted runtime role passes readiness and transaction checks. The migration role applies and rolls back the baseline on a disposable database. [Database setup](DATABASE.md) |
 | 4 | Authentication and authorization | 2, 3 | Owners can register, sign in and sign out. Access tests cover token expiry and isolation between accounts. Covers FR-001 and NFR-001. |
 | 5 | Digital device passport | 3, 4 | An owner can save and view a device and its session history. Model eligibility and deletion behavior can be tested. Covers FR-002, FR-010 and FR-011. |
 | 6 | Live camera and voice communication | 2, 4, 5 | A browser streams bounded audio and fresh frames to an authenticated session and receives test audio. Permission denial, interruption, disconnect and resume follow FR-003, FR-004 and NFR-004. |
