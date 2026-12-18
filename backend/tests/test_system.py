@@ -65,6 +65,11 @@ async def test_openapi_lists_endpoints(client):
         "/api/v1/users/me",
         "/api/v1/auth/status",
         "/api/v1/admin/access-check",
+        "/api/v1/devices",
+        "/api/v1/devices/{device_id}",
+        "/api/v1/devices/{device_id}/passport",
+        "/api/v1/devices/{device_id}/passport/records",
+        "/api/v1/devices/{device_id}/passport/records/{record_id}",
     }
 
 

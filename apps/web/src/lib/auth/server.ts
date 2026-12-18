@@ -23,7 +23,7 @@ export async function sessionId(): Promise<string | undefined> {
   return (await cookies()).get(sessionCookieName())?.value;
 }
 
-async function withAccessToken<T>(
+export async function withAccessToken<T>(
   id: string,
   action: (tokens: SessionTokens) => Promise<BackendResult<T>>,
 ): Promise<BackendResult<T>> {

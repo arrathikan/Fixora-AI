@@ -4,6 +4,7 @@ import {
   type UserProfile,
 } from "./auth-contracts.ts";
 import type { CredentialStore } from "./auth-storage.ts";
+import type { PassportRequest } from "./passport-api.ts";
 
 type SessionSnapshot =
   | { phase: "loading" | "signed-out"; busy: "login" | "logout" | null; message: string | null }
@@ -15,6 +16,7 @@ export type AuthTransport = {
   profile(accessToken: string): Promise<UserProfile>;
   updateProfile(accessToken: string, patch: ProfilePatch): Promise<UserProfile>;
   endSession(session: Session): Promise<void>;
+  passportRequest?(accessToken: string, path: string, options?: PassportRequest): Promise<unknown>;
 };
 
 const freshnessBuffer = 30_000;
@@ -205,6 +207,29 @@ export class MobileSession {
       await this.freshSession();
     } catch {
       // The refresh path has already cleared the unusable session.
+    }
+  }
+
+  async requestPassport(path: string, options?: PassportRequest) {
+    if (!this.transport.passportRequest) throw new AuthError("The device service is unavailable.");
+    const generation = this.generation;
+    let session = await this.freshSession();
+    this.assertCurrent(generation);
+    try {
+      let result: unknown;
+      try {
+        result = await this.transport.passportRequest(session.accessToken, path, options);
+      } catch (error) {
+        if (!(error instanceof AuthError) || error.status !== 401) throw error;
+        session = await this.freshSession(true);
+        this.assertCurrent(generation);
+        result = await this.transport.passportRequest(session.accessToken, path, options);
+      }
+      this.assertCurrent(generation);
+      return result;
+    } catch (error) {
+      if (sessionWasRejected(error)) await this.clear(generation, safeError(error, "Access to this account was denied."));
+      throw error;
     }
   }
 

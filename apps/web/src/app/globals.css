@@ -139,6 +139,16 @@ button:disabled { opacity: .62; }
 .auth-field { display: grid; gap: var(--space-xs); inline-size: 100%; }
 .auth-field label { font-size: var(--type-small); color: var(--fx-text); font-weight: var(--type-semibold); }
 .auth-field input, .auth-field select { inline-size: 100%; min-block-size: var(--control-target); padding: .65rem .85rem; border: 1px solid var(--fx-border); border-radius: var(--radius-sm); color: var(--fx-text); background: var(--fx-surface); }
+.auth-field textarea { inline-size: 100%; min-block-size: 6rem; padding: .65rem .85rem; border: 1px solid var(--fx-border); border-radius: var(--radius-sm); color: var(--fx-text); background: var(--fx-surface); font: inherit; resize: vertical; }
+.passport-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .85fr); align-items: start; gap: var(--space-xl); }
+.passport-panel { padding: var(--space-xl); display: grid; align-content: start; justify-items: start; gap: var(--space-md); overflow-wrap: anywhere; }
+.passport-form { display: grid; gap: var(--space-lg); inline-size: 100%; }
+.passport-list { display: grid; gap: var(--space-md); list-style: none; padding: 0; }
+.passport-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+.passport-dialog { background: var(--fx-surface); color: var(--fx-text); border: 1px solid var(--fx-border); border-radius: var(--radius-lg); padding: var(--space-xl); max-inline-size: min(28rem, calc(100vw - 2rem)); margin: auto; }
+.passport-dialog::backdrop { background: rgb(0 0 0 / 60%); }
+.passport-dialog .auth-actions { margin-block-start: var(--space-lg); }
+@media (max-width: 48rem) { .passport-layout { grid-template-columns: minmax(0, 1fr); } }
 .profile-details { display: grid; gap: var(--space-sm); max-inline-size: 100%; }
 .profile-details dt { font-size: var(--type-small); color: var(--fx-muted); }
 .profile-details dd { overflow-wrap: anywhere; font-weight: var(--type-semibold); }

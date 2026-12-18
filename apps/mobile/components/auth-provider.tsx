@@ -1,10 +1,11 @@
 import * as SecureStore from "expo-secure-store";
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState } from "react-native";
 import { AuthError, readConfiguration, type AuthIntent, type ProfilePatch } from "../lib/auth-contracts";
 import { createCredentialStore } from "../lib/auth-storage";
 import { createAuthTransport } from "../lib/native-oidc";
 import { MobileSession, canAccessWorkspace } from "../lib/session";
+import { createPassportApi, type PassportApi } from "../lib/passport-api";
 
 type AuthContextValue = {
   state: ReturnType<MobileSession["getSnapshot"]>;
@@ -13,6 +14,7 @@ type AuthContextValue = {
   signIn(intent: AuthIntent): Promise<void>;
   signOut(): Promise<void>;
   updateProfile(patch: ProfilePatch): ReturnType<MobileSession["updateProfile"]>;
+  passport: PassportApi;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -34,6 +36,7 @@ function createNativeSession() {
 
 function SessionProvider({ session, children }: { session: MobileSession; children: ReactNode }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const passport = useMemo(() => createPassportApi((path, options) => session.requestPassport(path, options)), [session]);
 
   useEffect(() => {
     void session.restore();
@@ -63,6 +66,7 @@ function SessionProvider({ session, children }: { session: MobileSession; childr
       signIn: (intent) => session.signIn(intent),
       signOut: () => session.signOut(),
       updateProfile: (patch) => session.updateProfile(patch),
+      passport,
     }}>{children}</AuthContext.Provider>
   );
 }
@@ -88,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signIn: async () => {},
         signOut: async () => {},
         updateProfile: async () => { throw new AuthError("Sign-in is unavailable."); },
+        passport: createPassportApi(async () => { throw new AuthError("Sign-in is unavailable."); }),
       }}>{children}</AuthContext.Provider>
     );
   }

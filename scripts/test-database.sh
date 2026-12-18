@@ -60,7 +60,7 @@ compose restart postgres
 compose up --no-build --wait --wait-timeout 90 postgres
 FIXORA_MIGRATION_DB_PORT=$(get_port)
 revision=$(uv run --directory backend --locked alembic current)
-if [ "$revision" != '0002 (head)' ]; then
+if [ "$revision" != '0003 (head)' ]; then
     echo "The latest revision was not preserved across restart" >&2
     exit 1
 fi

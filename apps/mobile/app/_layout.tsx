@@ -20,6 +20,7 @@ function AppNavigator() {
         <Stack.Protected guard={auth.canAccessWorkspace} redirectTo="(tabs)">
           <Stack.Screen name="live-repair" options={{ title: "Live Repair" }} />
           <Stack.Screen name="settings" options={{ title: "Settings" }} />
+          <Stack.Screen name="device/[deviceId]" options={{ title: "Device Passport" }} />
         </Stack.Protected>
         <Stack.Screen name="auth/callback" options={{ title: "Sign in", headerShown: false }} />
         <Stack.Screen name="auth/logout" options={{ title: "Sign out", headerShown: false }} />

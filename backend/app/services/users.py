@@ -4,8 +4,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import reject
 from app.auth.tokens import Identity
+from app.models.user import UserProfile
 from app.repositories.users import provision_profile
 from app.schemas.users import ProfileInfo, ProfilePatch
+
+
+async def active_profile(
+    request: Request, session: AsyncSession, identity: Identity
+) -> UserProfile:
+    """Resolve and lock the active profile within the caller's transaction."""
+    profile = await provision_profile(session, identity)
+    if profile.account_status != "active":
+        raise reject(request, "account_disabled", 403)
+
+    # A still-valid older token must not overwrite newer verified email claims.
+    if identity.issued_at > profile.identity_claims_iat:
+        profile.email = identity.email
+        profile.identity_claims_iat = identity.issued_at
+    return profile
 
 
 async def access_profile(
@@ -13,14 +29,7 @@ async def access_profile(
 ) -> ProfileInfo:
     try:
         async with session.begin():
-            profile = await provision_profile(session, identity)
-            if profile.account_status != "active":
-                raise reject(request, "account_disabled", 403)
-
-            # A still-valid older token must not overwrite newer verified email claims.
-            if identity.issued_at > profile.identity_claims_iat:
-                profile.email = identity.email
-                profile.identity_claims_iat = identity.issued_at
+            profile = await active_profile(request, session, identity)
 
             if patch is not None:
                 for field, value in patch.model_dump(exclude_unset=True).items():

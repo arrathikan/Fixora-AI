@@ -14,7 +14,7 @@ export default function HomeScreen() {
           Repair smarter.{"\n"}<Text style={styles.accent}>See the next step.</Text>
         </Text>
         <Text style={styles.description}>A repair copilot in development for guided troubleshooting and visible step checks.</Text>
-        <HeroButton href={auth.canAccessWorkspace ? "/live-repair" : "/login"} title={auth.canAccessWorkspace ? "Start Live Repair" : "Sign in to start"} />
+        <HeroButton href={auth.canAccessWorkspace ? "/my-devices" : "/login"} title={auth.canAccessWorkspace ? "My Devices" : "Sign in to start"} />
       </View>
       <View style={styles.badges}>
         <StatusBadge label="Development preview" />

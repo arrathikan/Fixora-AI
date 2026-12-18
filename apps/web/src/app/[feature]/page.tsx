@@ -10,7 +10,7 @@ type PageProps = { params: Promise<{ feature: string }> };
 export const dynamicParams = false;
 
 export function generateStaticParams() {
-  return Object.keys(features).map((feature) => ({ feature }));
+  return Object.keys(features).filter(feature => feature !== "my-devices").map((feature) => ({ feature }));
 }
 
 function isFeature(value: string): value is Feature {

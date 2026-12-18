@@ -50,6 +50,10 @@ Transport adapters depend on typed application services. Services own authorizat
 
 Keycloak's `fixora` realm issues access tokens for `fixora-api` to the confidential web client and native public client. The API validates signing keys, token type, issuer, audience, authorized client, expiration and roles before provisioning or loading the caller's profile from PostgreSQL. The unique issuer/subject pair identifies the account. Web tokens stay on the server, native tokens use SecureStore, and both clients protect application routes. The API owns resource and role authorization. See the [authentication guide](AUTHENTICATION.md) for sequence diagrams, token lifetimes, roles and deployment requirements.
 
+## Implemented device passport boundary
+
+Device registration and owner-reported history use the verified active profile ID to scope repository queries. A private device owns its dated passport entries, which are removed through transactional foreign-key cascades on deletion. User-supplied model fields are matched against a separate reviewed model registry. Live guidance eligibility stays disabled until the model and approved procedure requirements are established. [Device passport architecture and API](DEVICE_PASSPORT.md)
+
 ## Real-time camera and voice
 
 Use HTTPS to create a session after verifying its owner, target model and live-processing consent. A short-lived connection ticket is bound to the session and owner and delivered over HTTPS. Authenticate the upgrade with the permitted origin and identity context. Exchange the ticket over the protected socket before accepting media. Avoid placing tickets in URLs. Enforce media type, size, rate and duration limits and close expired or revoked connections.
