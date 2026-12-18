@@ -4,10 +4,20 @@
     "slug": "fixora-ai",
     "version": "0.2.0",
     "scheme": "fixora-ai",
-    "platforms": ["android", "ios"],
+    "platforms": [
+      "android",
+      "ios"
+    ],
     "userInterfaceStyle": "automatic",
-    "plugins": ["expo-router"],
-    "ios": { "bundleIdentifier": "com.fixora.app" },
-    "android": { "package": "com.fixora.app" }
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.fixora.app"
+    },
+    "android": {
+      "package": "com.fixora.app"
+    }
   }
 }

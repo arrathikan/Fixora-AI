@@ -27,7 +27,7 @@ export function Screen({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={["left", "right"]}>
-      <ScrollView contentContainerStyle={styles.scroll} contentInsetAdjustmentBehavior="automatic">
+      <ScrollView contentContainerStyle={styles.scroll} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled">
         {children}
       </ScrollView>
     </SafeAreaView>
@@ -88,10 +88,11 @@ export function BackendBadge() {
   return <StatusBadge label={describeHealth(status).label} tone={tone[status.state]} />;
 }
 
-export function ActionButton({ title, onPress, disabled }: {
+export function ActionButton({ title, onPress, disabled, primary = false }: {
   title: string;
   onPress: () => void;
   disabled?: boolean;
+  primary?: boolean;
 }) {
   const { colors } = useTheme();
   return (
@@ -102,10 +103,10 @@ export function ActionButton({ title, onPress, disabled }: {
       onPress={onPress}
       style={({ pressed }) => [
         styles.actionButton,
-        { borderColor: colors.border, backgroundColor: colors.subtle, opacity: pressed || disabled ? 0.65 : 1 },
+        { borderColor: primary ? colors.primary : colors.border, backgroundColor: primary ? colors.primary : colors.subtle, opacity: pressed || disabled ? 0.65 : 1 },
       ]}
     >
-      <Text style={[styles.actionLabel, { color: colors.text }]}>{title}</Text>
+      <Text style={[styles.actionLabel, { color: primary ? colors.primaryText : colors.text }]}>{title}</Text>
     </Pressable>
   );
 }

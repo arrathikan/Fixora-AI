@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +23,52 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
+
+    oidc_issuer: str = Field(default="http://localhost:8082/realms/fixora", max_length=512)
+    oidc_jwks_url: str | None = Field(default=None, max_length=1024)
+    oidc_jwks_ttl_seconds: int = Field(default=300, ge=10, le=3600)
+    oidc_jwks_refresh_interval_seconds: int = Field(default=5, ge=1, le=60)
+    auth_rate_limit_per_minute: int = Field(default=120, ge=1, le=100_000)
+    auth_ip_rate_limit_per_minute: int = Field(default=600, ge=1, le=100_000)
+
+    @field_validator("oidc_issuer", "oidc_jwks_url")
+    @classmethod
+    def validate_oidc_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        url = urlsplit(value)
+        if (
+            url.scheme not in {"http", "https"}
+            or not url.hostname
+            or url.username is not None
+            or url.port == 0
+            or url.query
+            or url.fragment
+            or value.endswith("/")
+            or any(character.isspace() for character in value)
+            or value != f"{url.scheme}://{url.netloc}{url.path}"
+        ):
+            raise ValueError("Use an absolute OIDC URL without credentials or trailing slash")
+        return value
+
+    @model_validator(mode="after")
+    def validate_oidc_transport(self) -> "Settings":
+        if self.env == "production" and (
+            not self.oidc_issuer.startswith("https://")
+            or not self.jwks_endpoint.startswith("https://")
+        ):
+            raise ValueError("Production OIDC requires HTTPS")
+        if self.env == "production" and any(
+            not origin.startswith("https://") for origin in self.cors_origins
+        ):
+            raise ValueError("Production CORS origins require HTTPS")
+        if self.oidc_jwks_refresh_interval_seconds >= self.oidc_jwks_ttl_seconds:
+            raise ValueError("JWKS refresh interval must be shorter than cache TTL")
+        return self
+
+    @property
+    def jwks_endpoint(self) -> str:
+        return self.oidc_jwks_url or (f"{self.oidc_issuer}/protocol/openid-connect/certs")
 
     @field_validator("app_name")
     @classmethod

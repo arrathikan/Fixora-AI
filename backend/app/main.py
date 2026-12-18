@@ -1,11 +1,15 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp
 
 from app.api.system import root_router, v1_router
+from app.api.users import router as users_router
+from app.auth.dependencies import RateLimiter
+from app.auth.tokens import TokenVerifier
 from app.core.config import Settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
@@ -16,7 +20,10 @@ from app.schemas.system import ErrorResponse
 
 
 def create_app(
-    settings: Settings | None = None, database_settings: DatabaseSettings | None = None
+    settings: Settings | None = None,
+    database_settings: DatabaseSettings | None = None,
+    *,
+    jwks_transport: httpx.AsyncBaseTransport | None = None,
 ) -> ASGIApp:
     settings = settings or Settings()
     configure_logging(settings.log_level)
@@ -26,8 +33,14 @@ def create_app(
         db_settings = database_settings or DatabaseSettings()
         database = Database(db_settings) if db_settings.password is not None else None
         api.state.database = database
+        api.state.auth_ip_limiter = RateLimiter(settings.auth_ip_rate_limit_per_minute)
+        api.state.auth_user_limiter = RateLimiter(settings.auth_rate_limit_per_minute)
         try:
-            yield
+            async with httpx.AsyncClient(
+                timeout=3, follow_redirects=False, transport=jwks_transport, trust_env=False
+            ) as jwks_client:
+                api.state.token_verifier = TokenVerifier(settings, jwks_client)
+                yield
         finally:
             if database is not None:
                 await database.close()
@@ -35,7 +48,7 @@ def create_app(
     api = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        summary="Fixora AI liveness, database readiness and version interface",
+        summary="Fixora AI system, authentication and user profile interface",
         lifespan=lifespan,
         responses={500: {"model": ErrorResponse, "description": "Internal application error"}},
     )
@@ -43,14 +56,15 @@ def create_app(
     register_exception_handlers(api)
     api.include_router(root_router)
     api.include_router(v1_router)
+    api.include_router(users_router)
 
     # CORS and request IDs also apply to preflights and FastAPI's unexpected error responses.
     return RequestContextMiddleware(
         CORSMiddleware(
             api,
             allow_origins=settings.cors_origins,
-            allow_methods=["GET"],
-            allow_headers=[REQUEST_ID_HEADER],
+            allow_methods=["GET", "PATCH"],
+            allow_headers=[REQUEST_ID_HEADER, "Authorization", "Content-Type"],
             expose_headers=[REQUEST_ID_HEADER],
         )
     )

@@ -1,6 +1,6 @@
 # Database infrastructure
 
-Step 3 provides PostgreSQL 17, extension bootstrap, async FastAPI sessions, Alembic, and an isolated integration suite. PostgreSQL will eventually hold accounts, device passports, repair sessions, diagnostic metadata, evidence references, vector search data, technician locations, maintenance signals, and verified repair outcomes.
+Step 3 provides PostgreSQL 17, extension bootstrap, async FastAPI sessions, Alembic, and an isolated integration suite. Step 4 adds application user profiles and a separate Keycloak identity database on the same PostgreSQL server. Future data includes device passports, repair sessions, diagnostic metadata, evidence references, vector search, technician locations, maintenance signals and verified repair outcomes.
 
 ## Image and local resources
 
@@ -49,6 +49,7 @@ Start the same service again with `docker compose up --wait postgres`. The named
 | Bootstrap admin | `fixora_admin` | Initializes the database and roles, installs extensions into `extensions`, and creates the application and migration schemas with explicit owners. Use this credential only for provisioning and administrative operations. |
 | Migration | `fixora_migrator` | Owns `fixora`, `fixora_migrations`, and its migration-created objects. Manages Alembic state and grants. Its default schema search path is `extensions`, so migrations qualify application objects as `fixora`. |
 | Application runtime | `fixora_app` | Connects and uses `extensions` and, after migration, `fixora`. Receives table SELECT, INSERT, UPDATE, DELETE and sequence USAGE in `fixora` through migration-owner defaults. Has no DDL or migration schema access. |
+| Identity database owner | `fixora_keycloak` | Owns the separate `fixora_identity` database and Keycloak's internal objects. Application and migration roles cannot connect to this database. The identity owner cannot connect to the application database. |
 
 The migration and runtime roles are non-superusers without database creation, role creation, replication, or row-level-security bypass privileges. Bootstrap removes PUBLIC access to the target database and its public schema and removes PUBLIC connection and temporary-table access from the maintenance databases. The app role uses the search path `fixora, extensions`. Extension ownership stays with the admin. [PostgreSQL default privileges](https://www.postgresql.org/docs/17/sql-alterdefaultprivileges.html)
 
@@ -68,12 +69,14 @@ FastAPI creates one lazy SQLAlchemy async engine and one session factory per pro
 
 Alembic uses a separate async engine with no persistent pool. It reads only migration settings, reflects the `fixora` schema, and stores its revision in `fixora_migrations.alembic_version`. Bootstrap installs extensions and creates schemas before Alembic runs. Revision `0001` grants runtime access and configures default table and sequence grants. Downgrading it revokes these grants for future objects and application schema access while retaining bootstrap schemas and extensions. Application startup performs no DDL.
 
+Revision `0002` creates `fixora.user_profiles`. A UUID primary key and unique `(identity_issuer, identity_subject)` pair provide durable identity mapping. The profile contains verified email, display name, preferred language (`en`, `ta`, `si`), account status, latest identity claims issuance time and timestamps. An atomic conflict-aware upsert handles concurrent provisioning. Only newer claims can update identity-owned email. Keycloak stores credentials and realm roles in its separate database. Back up both application and identity databases for an authenticated deployment. See [authentication setup](AUTHENTICATION.md).
+
 ```sh
 uv run --directory backend --locked alembic history --verbose
 uv run --directory backend --locked alembic upgrade head --sql
 uv run --directory backend --locked alembic upgrade head
 uv run --directory backend --locked alembic current
-uv run --directory backend --locked alembic revision --autogenerate --rev-id 0002 -m "describe schema change"
+uv run --directory backend --locked alembic revision --autogenerate --rev-id 0003 -m "describe schema change"
 ```
 
 Use increasing four-digit revision IDs. Import model modules in Alembic's environment as those models are added so they register against the shared declarative metadata. Review generated upgrades and downgrades before applying them. To exercise a rollback on a disposable database, use `alembic downgrade -1` followed by `alembic upgrade head` with its migration settings. [Alembic asyncio setup](https://alembic.sqlalchemy.org/en/latest/cookbook.html#using-asyncio-with-alembic)

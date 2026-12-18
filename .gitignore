@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!/.env.auth.example
 !/backend/.env.database.example
 !/backend/.env.migrations.example
 .envrc

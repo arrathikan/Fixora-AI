@@ -3,9 +3,12 @@ import type { Metadata } from "next";
 import { FeatureCard, PageHeading } from "../../components/ui";
 import { featureIcons } from "../../lib/navigation";
 
+import { requireProfile } from "../../lib/auth/server";
+
 export const metadata: Metadata = { title: "Dashboard" };
 
-export default function DashboardPage() {
+export default async function DashboardPage() {
+  await requireProfile("/dashboard");
   return (
     <div className="page-content">
       <PageHeading title="Dashboard" description="Open a repair workspace, look up a planned guide, or check your device records." />

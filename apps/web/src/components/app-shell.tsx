@@ -1,13 +1,17 @@
 "use client";
 
-import { ChevronRight, Menu, ShieldCheck, X } from "lucide-react";
+import { ChevronRight, LogOut, Menu, ShieldCheck, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
-import { navigation } from "../lib/navigation";
+import { visibleNavigation } from "../lib/navigation";
+import type { Role } from "../lib/auth/policy";
 import { BackendIndicator } from "./backend";
 
-export function AppShell({ children }: { children: ReactNode }) {
+type ShellViewer = { signedIn: boolean; displayName?: string; roles: Role[]; csrf: string | null };
+
+export function AppShell({ children, viewer }: { children: ReactNode; viewer: ShellViewer }) {
+  const navigation = visibleNavigation(viewer.signedIn, viewer.roles);
   const pathname = usePathname();
   const [expandedPath, setExpandedPath] = useState<string | null>(null);
   const open = expandedPath === pathname;
@@ -79,7 +83,18 @@ export function AppShell({ children }: { children: ReactNode }) {
               <ChevronRight size={14} aria-hidden="true" />
               <strong>{active?.label ?? "Fixora AI"}</strong>
             </p>
-            <BackendIndicator />
+            <div className="topbar-actions">
+              <BackendIndicator />
+              {viewer.signedIn && <Link className="auth-name" href="/profile">{viewer.displayName}</Link>}
+              {viewer.csrf ? (
+                <form action="/api/auth/logout" method="post">
+                  <input type="hidden" name="csrf" value={viewer.csrf} />
+                  <button className="button button-outline" type="submit">
+                    <LogOut size={16} aria-hidden="true" /> Sign out
+                  </button>
+                </form>
+              ) : <Link className="button button-primary" href="/login">Sign in</Link>}
+            </div>
           </header>
           <main id="main-content" tabIndex={-1} className="workspace-main">
             {children}
