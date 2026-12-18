@@ -14,10 +14,10 @@
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
     "@fixora/shared": "0.2.0",
-    "expo": "58.1.3",
+    "expo": "58.1.4",
     "expo-constants": "~58.0.16",
     "expo-linking": "~58.0.17",
-    "expo-router": "~58.1.0",
+    "expo-router": "58.1.1",
     "expo-status-bar": "~58.0.6",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
