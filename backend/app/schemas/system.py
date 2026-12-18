@@ -26,6 +26,10 @@ class HealthInfo(BaseModel):
     service: str
 
 
+class ReadinessInfo(BaseModel):
+    status: Literal["ready"] = "ready"
+
+
 class VersionInfo(BaseModel):
     service: str
     version: str

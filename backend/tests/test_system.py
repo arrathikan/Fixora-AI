@@ -57,7 +57,12 @@ async def test_version(client):
 async def test_openapi_lists_endpoints(client):
     response = await client.get("/openapi.json")
     assert response.status_code == 200
-    assert set(response.json()["paths"]) == {"/health", "/api/v1/health", "/api/v1/version"}
+    assert set(response.json()["paths"]) == {
+        "/health",
+        "/api/v1/health",
+        "/api/v1/ready",
+        "/api/v1/version",
+    }
 
 
 async def test_missing_route_uses_error_envelope(client):

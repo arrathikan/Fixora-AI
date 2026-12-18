@@ -47,7 +47,7 @@ The planned FastAPI application will own authorization, consent and repair progr
 | Clients | Next.js, React, TypeScript, Tailwind CSS, React Native and Expo | Native media and AR |
 | Backend | Python, FastAPI, Pydantic, SQLAlchemy and Alembic | Independently scaled workers where measurements justify them |
 | AI | Multimodal and speech adapters, curated RAG, typed orchestration | Gemini Live candidate for multimodal analysis. LangGraph, LangChain and MCP as needed. PyTorch, Scikit-learn, XGBoost, YOLO, OpenCV, SAM, SigLIP and Librosa for evaluation |
-| Data | PostgreSQL and private S3-compatible object storage | pgvector when search evaluation justifies it. PostGIS, Neo4j, Redis, MinIO or AWS S3 where appropriate |
+| Data | PostgreSQL 17 with pgvector and PostGIS | Vector search and geospatial workloads. Neo4j, Redis and object storage where appropriate |
 | Realtime and visualization | WebSocket and 2D overlays | WebRTC, MQTT, RabbitMQ, Three.js, Blender, ARKit, ARCore, object tracking and temporal action recognition |
 | Operations | Docker, Docker Compose and GitHub Actions as development progresses | Keycloak or managed OIDC, AWS, MLflow, DVC, Langfuse, Prometheus and Grafana |
 
@@ -59,27 +59,30 @@ The [technology plan](docs/TECH_STACK.md) defines which dependencies to introduc
 apps/
   web/  mobile/
 backend/
+  alembic/
   app/
-    api/  core/  models/  schemas/  repositories/  services/
-  tests/
+    api/  core/  db/  models/  schemas/  repositories/  services/
+  integration_tests/  tests/
 ai/
   agents/  vision/  audio/  multimodal/  rag/  knowledge_graph/
   verification/  training/  evaluation/
 simulation/  iot/  datasets/
-infrastructure/  scripts/  docs/
+infrastructure/
+  postgres/
+scripts/  docs/
 packages/
   shared/
 .github/
   workflows/
-.editorconfig  .env.example  .gitignore
+.editorconfig  .env.example  .gitignore  compose.yaml
 CONTRIBUTING.md  README.md  SECURITY.md
 ```
 
 ## Roadmap and current status
 
-**Step 2 is the application foundation.** FastAPI exposes application health and version endpoints. The Next.js web client and Expo mobile client share design tokens and check the real backend. Repair, device and account screens describe planned functionality. Database infrastructure, authentication, live media and AI are scheduled in later stages.
+**Step 3 adds database infrastructure.** Docker Compose provides PostgreSQL 17 with pgvector and PostGIS, separate database roles, pooled async FastAPI sessions, and Alembic. The Next.js and Expo previews use the application liveness check. Accounts, devices, repair workflows, live media, and AI are planned.
 
-The [20-stage roadmap](docs/ROADMAP.md) continues with database infrastructure and identity. It then adds the device passport, live media, manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
+The [20-stage roadmap](docs/ROADMAP.md) continues with identity and authorization. It then adds the device passport, live media, manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
 
 - [Project vision](docs/PROJECT_VISION.md)
 - [Software requirements specification](docs/SRS.md)
@@ -105,6 +108,18 @@ uv sync --directory backend --locked --python 3.12
 npm ci
 ```
 
+### Start PostgreSQL
+
+Start Docker Desktop and check that port 5435 is free. On a fresh checkout, generate the local credentials, start PostgreSQL, and apply the baseline.
+
+```sh
+scripts/configure-database.sh
+docker compose up --build --wait postgres
+uv run --directory backend --locked alembic upgrade head
+```
+
+Use the [database guide](docs/DATABASE.md) for existing env files, port changes, extension verification, backups, and safe shutdown. Run `scripts/test-database.sh` for the disposable PostgreSQL integration suite.
+
 ### Run
 
 Run each command from the repository root in its own terminal.
@@ -115,7 +130,7 @@ Run each command from the repository root in its own terminal.
 | Next.js | `npm run dev --workspace @fixora/web` | http://localhost:3000 |
 | Expo | `npm run start --workspace @fixora/mobile -- --lan` | Metro on port 8081 |
 
-The API exposes `GET /health`, `GET /api/v1/health`, and `GET /api/v1/version`. Inspect [Swagger UI](http://127.0.0.1:8000/docs) locally and open either client's **Settings** to check the live backend. Production web builds embed the public API URL at build time. Restart a development server or rebuild an export after changing its client environment.
+The API exposes `GET /health`, `GET /api/v1/health`, `GET /api/v1/ready`, and `GET /api/v1/version`. Readiness checks PostgreSQL. The two health routes report application liveness. Inspect [Swagger UI](http://127.0.0.1:8000/docs) locally and open either client's **Settings** to check the live backend. Production web builds embed the public API URL at build time. Restart a development server or rebuild an export after changing its client environment.
 
 | Location | Variable | Purpose |
 | --- | --- | --- |

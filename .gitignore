@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+!/backend/.env.database.example
+!/backend/.env.migrations.example
 .envrc
 *.local.env
 .aws/
@@ -118,6 +120,7 @@ minio-data/
 *.sqlite
 *.sqlite3
 dump.rdb
+*.dump
 
 # Infrastructure state, caches and temporary files
 .terraform/
