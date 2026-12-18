@@ -39,13 +39,15 @@ async function fetchJson(url: string, options: RequestInit = {}) {
       const messages: Record<number, string> = {
         401: "Your session is no longer valid.",
         403: "This account is unavailable. Verify your email or contact support.",
-        422: "Check the profile fields and try again.",
+        404: "The requested device or record could not be found.",
+        409: "This request was already used. Check your saved records and retry.",
+        422: "Check the fields and try again.",
         429: "Too many requests. Wait briefly and try again.",
         503: "The service is temporarily unavailable. Please try again.",
       };
       throw new AuthError(messages[response.status] ?? "The service could not complete your request.", response.status);
     }
-    return await response.json();
+    return response.status === 204 ? undefined : await response.json();
   } catch (error) {
     if (error instanceof AuthError) throw error;
     throw new AuthError("The service could not be reached. Check your connection.");
@@ -189,6 +191,14 @@ export function createAuthTransport(config: AuthConfiguration): AuthTransport {
     },
     profile(accessToken) { return profileRequest(accessToken); },
     updateProfile(accessToken, patch) { return profileRequest(accessToken, patch); },
+    passportRequest(accessToken, path, options) {
+      if (!/^\/api\/v1\/devices(?:$|[/?])/.test(path)) throw new AuthError("Invalid device service request.");
+      return fetchJson(config.apiBaseUrl + path, {
+        method: options?.method ?? "GET",
+        headers: { Authorization: "Bearer " + accessToken, Accept: "application/json", ...(options?.body ? { "Content-Type": "application/json" } : {}) },
+        ...(options?.body ? { body: JSON.stringify(options.body) } : {}),
+      });
+    },
     endSession,
   };
 }

@@ -47,6 +47,8 @@ Confirm these pilot defaults and any region-specific obligations before onboardi
 
 Device deletion includes associated sessions. Account deletion includes the owner's devices and sessions. Keep minimal restricted deletion records as needed to verify completion and honor deletion after backup restoration. A future retained-media workflow requires a specific published expiry, a consent record, and a tested path for withdrawing consent and purging copies. Provider configurations that fail the pilot's media policy are ineligible for user sessions.
 
+The Step 5 passport implements immediate owner-authorized deletion of the device and its saved owner-reported entries in PostgreSQL. Model labels and optional purchase dates support identification; unique serial numbers and media are outside this stage. Device and record operations enforce account and resource ownership, including when the caller holds the application administrator role. [Passport privacy and model eligibility](DEVICE_PASSPORT.md)
+
 ## Instruction validation and prompt injection
 
 Treat user speech, images, text seen in frames, documents and model or tool output as untrusted input. Ingest from an approved source registry through isolated parsing and manual review. Preserve source provenance and render citations through validated references rather than model-supplied links.

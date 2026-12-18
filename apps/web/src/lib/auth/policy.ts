@@ -22,7 +22,7 @@ export function safeReturnPath(value: unknown): string {
   if (typeof value !== "string" || value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value)) {
     return "/dashboard";
   }
-  if (value === "/" || workspacePaths.includes(value)) return value;
+  if (value === "/" || workspacePaths.includes(value) || /^\/my-devices\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) return value;
   return "/dashboard";
 }
 

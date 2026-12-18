@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp
 
+from app.api.devices import router as devices_router
 from app.api.system import root_router, v1_router
 from app.api.users import router as users_router
 from app.auth.dependencies import RateLimiter
@@ -57,13 +58,14 @@ def create_app(
     api.include_router(root_router)
     api.include_router(v1_router)
     api.include_router(users_router)
+    api.include_router(devices_router)
 
     # CORS and request IDs also apply to preflights and FastAPI's unexpected error responses.
     return RequestContextMiddleware(
         CORSMiddleware(
             api,
             allow_origins=settings.cors_origins,
-            allow_methods=["GET", "PATCH"],
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
             allow_headers=[REQUEST_ID_HEADER, "Authorization", "Content-Type"],
             expose_headers=[REQUEST_ID_HEADER],
         )

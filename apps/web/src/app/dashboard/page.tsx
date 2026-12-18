@@ -15,7 +15,7 @@ export default async function DashboardPage() {
       <section className="feature-section" aria-labelledby="workspace-tools">
         <header className="section-heading">
           <h2 id="workspace-tools">Workspace tools</h2>
-          <p>Preview the areas planned for the first supported workflows.</p>
+          <p>Manage your registered devices, and explore repair tools planned for later stages.</p>
         </header>
         <div className="feature-grid">
           {(Object.keys(features) as Feature[]).map((key) => (

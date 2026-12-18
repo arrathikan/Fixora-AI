@@ -82,6 +82,161 @@ def migration_database(migration):
     )
 
 
+@pytest.mark.anyio
+async def test_owner_device_passport_crud_and_isolation(credentials, migrated, database):
+    from uuid import uuid4
+
+    from tests.oidc_helpers import ISSUER, KeycloakKeys, SigningIdentity
+
+    runtime, migration = credentials
+    signing = SigningIdentity.create("device-passport-test")
+    app = create_app(
+        Settings(_env_file=None, env="test", oidc_issuer=ISSUER),
+        database_settings=runtime,
+        jwks_transport=KeycloakKeys([signing]).transport(),
+    )
+    owner = {"Authorization": f"Bearer {signing.token(sub='passport-owner')}"}
+    other_token = signing.token(sub="passport-other", realm_access={"roles": ["admin", "user"]})
+    other = {"Authorization": f"Bearer {other_token}"}
+    device = {
+        "category": "monitor",
+        "manufacturer": "Synthetic",
+        "model": "Test model",
+        "client_request_id": str(uuid4()),
+    }
+    record = {
+        "kind": "maintenance",
+        "title": "Checked exterior",
+        "occurred_on": "2025-01-01",
+        "client_request_id": str(uuid4()),
+    }
+    catalog = migration_database(migration)
+    registry_id = str(uuid4())
+    try:
+        async with catalog.engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO fixora.device_model_registry "
+                    "(id, category, manufacturer, model, variant, review_status) "
+                    "VALUES (CAST(:id AS uuid), 'monitor', 'Synthetic', "
+                    "'Test model', 'A', 'reviewed')"
+                ),
+                {"id": registry_id},
+            )
+        async with (
+            LifespanManager(app) as lifetime,
+            AsyncClient(
+                transport=ASGITransport(app=lifetime.app), base_url="http://test"
+            ) as client,
+        ):
+            base = "/api/v1/devices"
+            assert (await client.get(base)).status_code == 401
+            assert (
+                await client.post(base, headers=owner, json={**device, "owner_id": str(uuid4())})
+            ).status_code == 422
+            assert (
+                await client.post(
+                    base, headers=owner, json={**device, "purchase_date": "2999-01-01"}
+                )
+            ).status_code == 422
+            responses = await asyncio.gather(
+                *[client.post(base, headers=owner, json=device) for _ in range(4)]
+            )
+            assert all(response.status_code == 201 for response in responses)
+            created = responses[0].json()["data"]
+            assert {response.json()["data"]["id"] for response in responses} == {created["id"]}
+            assert created["model_match"] == "ambiguous" and created["guidance_eligible"] is False
+            assert "owner_id" not in created
+            assert (
+                await client.post(base, headers=owner, json={**device, "model": "Changed"})
+            ).status_code == 409
+            path = base + "/" + created["id"]
+            assert (await client.get(base, headers=other)).json()["data"]["total"] == 0
+            for method, suffix, body in [
+                ("GET", "", None),
+                ("GET", "/passport", None),
+                ("PATCH", "", {"nickname": "Other"}),
+                ("DELETE", "", None),
+                ("POST", "/passport/records", record),
+            ]:
+                assert (
+                    await client.request(method, path + suffix, headers=other, json=body)
+                ).status_code == 404
+            edited = await client.patch(
+                path, headers=owner, json={"variant": "a", "nickname": "My monitor"}
+            )
+            assert edited.status_code == 200 and edited.json()["data"]["model_match"] == "matched"
+            assert edited.json()["data"]["guidance_eligible"] is False
+            assert (
+                await client.patch(path, headers=owner, json={"guidance_eligible": True})
+            ).status_code == 422
+            assert (
+                await client.post(
+                    path + "/passport/records", headers=owner, json={**record, "source": "verified"}
+                )
+            ).status_code == 422
+            first = await client.post(path + "/passport/records", headers=owner, json=record)
+            repeat = await client.post(path + "/passport/records", headers=owner, json=record)
+            assert first.status_code == repeat.status_code == 201
+            assert first.json()["data"]["id"] == repeat.json()["data"]["id"]
+            assert first.json()["data"]["source"] == "owner_reported"
+            assert (
+                await client.post(
+                    path + "/passport/records", headers=owner, json={**record, "title": "Different"}
+                )
+            ).status_code == 409
+            passport = (await client.get(path + "/passport", headers=owner)).json()["data"]
+            assert passport["total"] == 1 and passport["device"]["nickname"] == "My monitor"
+            record_path = path + "/passport/records/" + first.json()["data"]["id"]
+            assert (await client.delete(record_path, headers=other)).status_code == 404
+            assert (await client.delete(record_path, headers=owner)).status_code == 204
+            assert (await client.get(path + "/passport", headers=owner)).json()["data"][
+                "total"
+            ] == 0
+            assert (
+                await client.post(path + "/passport/records", headers=owner, json=record)
+            ).status_code == 201
+            async with database.sessions() as session:
+                await session.execute(
+                    text(
+                        "UPDATE fixora.user_profiles SET account_status='disabled' "
+                        "WHERE identity_subject='passport-owner'"
+                    )
+                )
+                await session.commit()
+            assert (await client.get(path, headers=owner)).status_code == 403
+            async with database.sessions() as session:
+                await session.execute(
+                    text(
+                        "UPDATE fixora.user_profiles SET account_status='active' "
+                        "WHERE identity_subject='passport-owner'"
+                    )
+                )
+                await session.commit()
+            assert (await client.delete(path, headers=owner)).status_code == 204
+            assert (await client.get(path, headers=owner)).status_code == 404
+            async with database.sessions() as session:
+                count = await session.scalar(
+                    text(
+                        "SELECT count(*) FROM fixora.passport_records "
+                        "WHERE device_id=CAST(:id AS uuid)"
+                    ),
+                    {"id": created["id"]},
+                )
+                assert count == 0
+                access = await session.scalar(
+                    text("SELECT has_table_privilege('fixora.device_model_registry', 'INSERT')")
+                )
+                assert access is False
+    finally:
+        async with catalog.engine.begin() as conn:
+            await conn.execute(
+                text("DELETE FROM fixora.device_model_registry WHERE id=CAST(:id AS uuid)"),
+                {"id": registry_id},
+            )
+        await catalog.close()
+
+
 def test_migration_upgrade_downgrade_and_reupgrade(credentials, migrated):
     _runtime, migration = credentials
 
@@ -102,15 +257,17 @@ def test_migration_upgrade_downgrade_and_reupgrade(credentials, migrated):
         finally:
             await database.close()
 
-    asyncio.run(check_state("0002", True))
+    asyncio.run(check_state("0003", True))
     try:
+        command.downgrade(migrated, "0002")
+        asyncio.run(check_state("0002", True))
         command.downgrade(migrated, "0001")
         asyncio.run(check_state("0001", True))
         command.downgrade(migrated, "base")
         asyncio.run(check_state(None, False))
     finally:
         command.upgrade(migrated, "head")
-    asyncio.run(check_state("0002", True))
+    asyncio.run(check_state("0003", True))
 
 
 @pytest.mark.anyio

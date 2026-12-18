@@ -20,7 +20,7 @@ The project aims to make low-risk troubleshooting easier for device owners, give
 | Fixora Twin | Interactive 3D device representation | Planned later |
 | Fixora Simulate | Virtual repair practice | Planned later |
 | Fixora Graph | Knowledge graph and evidence-based root cause analysis | Experimental research planned |
-| Fixora Passport | Device history, session summaries and maintenance records | Planned MVP for device and session records |
+| Fixora Passport | Device history, session summaries and maintenance records | Device registration and owner-reported history implemented in Step 5. Guided session summaries planned |
 | Fixora Protect | IoT monitoring and predictive maintenance | Planned later. Predictive models are experimental |
 | Fixora Connect | Technician directory and marketplace | Planned later. MVP provides referral guidance |
 | Fixora Parts | Compatible spare parts recommendations | Planned later |
@@ -80,14 +80,15 @@ CONTRIBUTING.md  README.md  SECURITY.md
 
 ## Roadmap and current status
 
-**Step 4 adds authentication and authorization.** Keycloak provides hosted account registration, verification, sign-in, password recovery and role management. Next.js and Expo use OIDC with PKCE. FastAPI validates access tokens and persists user profiles in PostgreSQL. The database infrastructure from Step 3 remains in place. Physical Android and iOS authentication tests are pending.
+**Step 5 adds device registration and the digital device passport.** Authenticated owners can register, view, edit and delete devices and maintain a private record of observations, maintenance and repairs. Keycloak, PostgreSQL and the web and Expo authentication foundation remain in use. Physical Android and iOS authentication and passport testing are pending.
 
-The [20-stage roadmap](docs/ROADMAP.md) next adds the device passport, followed by live media, manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
+The [20-stage roadmap](docs/ROADMAP.md) next adds live media, followed by manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
 
 - [Project vision](docs/PROJECT_VISION.md)
 - [Software requirements specification](docs/SRS.md)
 - [MVP scope and release criteria](docs/MVP_SCOPE.md)
 - [Authentication and authorization](docs/AUTHENTICATION.md)
+- [Device registration and digital passport](docs/DEVICE_PASSPORT.md)
 - [Database infrastructure](docs/DATABASE.md)
 - [Safety and privacy policy](docs/SAFETY_AND_PRIVACY.md)
 - [AI evaluation plan](docs/AI_EVALUATION.md)
@@ -129,7 +130,7 @@ Run each command from the repository root in its own terminal.
 | Next.js | `npm run dev --workspace @fixora/web` | http://localhost:3000 |
 | Expo | `npm run start --workspace @fixora/mobile -- --dev-client --lan` | Metro on port 8081 |
 
-Open [Fixora web](http://localhost:3000) and register or sign in. Verification and recovery emails are captured by [Mailpit](http://localhost:8025). Keycloak's administration page is local at [localhost:8082](http://localhost:8082/admin/). The public API exposes `GET /health`, `GET /api/v1/health`, `GET /api/v1/ready`, and `GET /api/v1/version`. Readiness checks PostgreSQL. Protected endpoints provide profile, authentication status and administrator access verification. Inspect [Swagger UI](http://127.0.0.1:8000/docs) locally. Restart development servers or rebuild exports after changing client configuration.
+Open [Fixora web](http://localhost:3000) and register or sign in. Verification and recovery emails are captured by [Mailpit](http://localhost:8025). Open **My Devices** to register a device and view its passport. Keycloak's administration page is local at [localhost:8082](http://localhost:8082/admin/). The public API exposes `GET /health`, `GET /api/v1/health`, `GET /api/v1/ready`, and `GET /api/v1/version`. Readiness checks PostgreSQL. Protected endpoints provide profile, authentication status, administrator access verification, and owner-scoped device and passport operations. Inspect [Swagger UI](http://127.0.0.1:8000/docs) locally. Restart development servers or rebuild exports after changing client configuration.
 
 | Location | Variable | Purpose |
 | --- | --- | --- |

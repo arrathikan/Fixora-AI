@@ -71,12 +71,14 @@ Alembic uses a separate async engine with no persistent pool. It reads only migr
 
 Revision `0002` creates `fixora.user_profiles`. A UUID primary key and unique `(identity_issuer, identity_subject)` pair provide durable identity mapping. The profile contains verified email, display name, preferred language (`en`, `ta`, `si`), account status, latest identity claims issuance time and timestamps. An atomic conflict-aware upsert handles concurrent provisioning. Only newer claims can update identity-owned email. Keycloak stores credentials and realm roles in its separate database. Back up both application and identity databases for an authenticated deployment. See [authentication setup](AUTHENTICATION.md).
 
+Revision `0003` adds `fixora.devices`, `fixora.passport_records` and `fixora.device_model_registry`. Device ownership references the application profile. Foreign keys cascade device and passport-record deletion. The registry is empty initially and grants the runtime role read access only. Unique scoped request IDs and request fingerprints support safe creation retries. See [device registration and passport](DEVICE_PASSPORT.md).
+
 ```sh
 uv run --directory backend --locked alembic history --verbose
 uv run --directory backend --locked alembic upgrade head --sql
 uv run --directory backend --locked alembic upgrade head
 uv run --directory backend --locked alembic current
-uv run --directory backend --locked alembic revision --autogenerate --rev-id 0003 -m "describe schema change"
+uv run --directory backend --locked alembic revision --autogenerate --rev-id 0004 -m "describe schema change"
 ```
 
 Use increasing four-digit revision IDs. Import model modules in Alembic's environment as those models are added so they register against the shared declarative metadata. Review generated upgrades and downgrades before applying them. To exercise a rollback on a disposable database, use `alembic downgrade -1` followed by `alembic upgrade head` with its migration settings. [Alembic asyncio setup](https://alembic.sqlalchemy.org/en/latest/cookbook.html#using-asyncio-with-alembic)

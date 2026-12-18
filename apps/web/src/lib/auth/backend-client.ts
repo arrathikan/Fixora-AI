@@ -7,25 +7,27 @@ export type BackendResult<T> =
   | { kind: "unauthorized" }
   | { kind: "forbidden" }
   | { kind: "validation" }
+  | { kind: "not-found" }
+  | { kind: "conflict" }
   | { kind: "unavailable" };
 
-type BackendOptions = { patch?: ProfileUpdate; fetcher?: typeof fetch };
+type BackendOptions = { patch?: ProfileUpdate; body?: object; method?: "GET" | "POST" | "PATCH" | "DELETE"; fetcher?: typeof fetch };
 
-async function requestBackend<T>(
+export async function requestBackend<T>(
   path: string,
   tokens: SessionTokens,
   decode: (value: unknown) => T | null,
-  { patch, fetcher = fetch }: BackendOptions = {},
+  { patch, body = patch, method = patch ? "PATCH" : "GET", fetcher = fetch }: BackendOptions = {},
 ): Promise<BackendResult<T>> {
   try {
     const response = await fetcher(new URL(path, apiBase()), {
-      method: patch ? "PATCH" : "GET",
+      method,
       headers: {
         Authorization: `Bearer ${tokens.accessToken}`,
-        ...(patch ? { "Content-Type": "application/json" } : {}),
+        ...(body ? { "Content-Type": "application/json" } : {}),
         Accept: "application/json",
       },
-      ...(patch ? { body: JSON.stringify(patch) } : {}),
+      ...(body ? { body: JSON.stringify(body) } : {}),
       redirect: "error",
       cache: "no-store",
       signal: AbortSignal.timeout(5000),
@@ -39,9 +41,11 @@ async function requestBackend<T>(
       return { kind: "forbidden" };
     }
     if (response.status === 422) return { kind: "validation" };
+    if (response.status === 404) return { kind: "not-found" };
+    if (response.status === 409) return { kind: "conflict" };
     if (!response.ok) return { kind: "unavailable" };
 
-    const data = decode(await response.json());
+    const data = decode(response.status === 204 ? undefined : await response.json());
     return data === null ? { kind: "unavailable" } : { kind: "ok", data };
   } catch {
     return { kind: "unavailable" };

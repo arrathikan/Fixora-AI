@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 
 const web = process.env.FIXORA_WEB_ORIGIN;
@@ -78,8 +78,8 @@ async function submitKeycloak(page) {
   await page.locator("main form input[type=submit], main form button[type=submit], #kc-content form input[type=submit], #kc-content form button[type=submit]").first().click();
 }
 
-async function loginForm(page, secret) {
-  await page.locator("#username").fill(email);
+async function loginForm(page, secret, accountEmail = email) {
+  await page.locator("#username").fill(accountEmail);
   await page.locator("#password").fill(secret);
   await submitKeycloak(page);
 }
@@ -105,7 +105,7 @@ function claims(token) {
   return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
 }
 
-async function nativeGrant(page, secret) {
+async function nativeGrant(page, secret, accountEmail = email) {
   const state = randomBytes(32).toString("base64url");
   const nonce = randomBytes(32).toString("base64url");
   const verifier = randomBytes(48).toString("base64url");
@@ -126,7 +126,7 @@ async function nativeGrant(page, secret) {
     response.status() >= 300 && response.status() < 400 &&
     response.headers()["location"]?.startsWith(redirect),
   );
-  await loginForm(page, secret);
+  await loginForm(page, secret, accountEmail);
   const response = await callback;
   const returned = new URL(response.headers()["location"]);
   assert.equal(returned.searchParams.get("state"), state);
@@ -229,6 +229,44 @@ try {
   await page.getByRole("button", { name: "Save profile", exact: true }).click();
   await page.getByRole("status").getByText("Profile saved.").waitFor();
 
+  stage = "registered device and owner-reported passport in the web client";
+  await page.goto(web + "/my-devices");
+  const register = page.getByRole("form", { name: "Register device" });
+  await register.getByLabel("Category").selectOption("monitor");
+  await register.getByLabel("Manufacturer").fill("Synthetic Devices");
+  await register.getByLabel("Model", { exact: true }).fill("Example Monitor");
+  await register.getByLabel("Nickname (optional)").fill("Test desk monitor");
+  await register.getByRole("button", { name: "Register device", exact: true }).click();
+  await page.waitForURL(url => /^\/my-devices\/[0-9a-f-]{36}$/.test(url.pathname));
+  const deviceId = new URL(page.url()).pathname.split("/").pop();
+  const deviceApi = `devices/${deviceId}`;
+  const createdDevice = (await (await apiRequest(deviceApi, initialNativeTokens.access_token)).json()).data;
+  assert.equal(createdDevice.nickname, "Test desk monitor");
+  assert.equal(createdDevice.model_match, "unreviewed");
+  assert.equal(createdDevice.guidance_eligible, false);
+  const edit = page.getByRole("form", { name: "Edit device" });
+  await edit.getByLabel("Nickname (optional)").fill("Updated desk monitor");
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("heading", { name: "Updated desk monitor", exact: true }).waitFor();
+  const recordForm = page.getByRole("form", { name: "Add passport record" });
+  await recordForm.getByLabel("Title").fill("Cleaned exterior");
+  await recordForm.getByLabel("Notes (optional)").fill("Owner reported a routine cleaning.");
+  await recordForm.getByRole("button", { name: "Add record" }).click();
+  await page.getByRole("heading", { name: "Cleaned exterior" }).waitFor();
+  await page.reload();
+  await page.getByRole("heading", { name: "Cleaned exterior" }).waitFor();
+  assert.equal((await page.request.post(web + "/api/devices", {
+    headers: { Origin: web }, form: { operation: "delete", device_id: deviceId, csrf: "invalid" }, maxRedirects: 0,
+  })).status(), 403);
+  const recordDraft = { kind: "observation", title: "Reported state", occurred_on: new Date().toISOString().slice(0, 10), client_request_id: randomUUID() };
+  const recordReply = await apiRequest(deviceApi + "/passport/records", initialNativeTokens.access_token, "POST", recordDraft);
+  assert.equal(recordReply.status, 201);
+  const recordId = (await recordReply.json()).data.id;
+  const recordRetry = await apiRequest(deviceApi + "/passport/records", initialNativeTokens.access_token, "POST", recordDraft);
+  assert.equal((await recordRetry.json()).data.id, recordId);
+  assert.equal((await apiRequest(deviceApi + "/passport/records", initialNativeTokens.access_token, "POST", { ...recordDraft, source: "verified" })).status, 422);
+  console.log("Device registration, web editing, owner-reported history, persistence, CSRF and idempotency passed.");
+
   stage = "web logout and renewed route protection";
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   if (new URL(page.url()).origin === new URL(issuer).origin) {
@@ -270,6 +308,27 @@ try {
   assert.equal((await apiRequest("admin/access-check", tokens.access_token)).status, 403);
   assert.equal((await apiRequest("auth/status", tokens.id_token)).status, 401);
   assert.equal((await apiRequest("users/me", tokens.access_token, "PATCH", { roles: ["admin"] })).status, 422);
+  const savedPassport = (await (await apiRequest(deviceApi + "/passport", tokens.access_token)).json()).data;
+  assert.equal(savedPassport.device.nickname, "Updated desk monitor");
+  assert.equal(savedPassport.total, 2);
+
+  stage = "real device owner isolation";
+  const otherEmail = `fixora-other-${randomBytes(8).toString("hex")}@example.test`;
+  const otherPassword = randomBytes(24).toString("hex");
+  execFileSync("docker", ["exec", process.env.FIXORA_KC_CONTAINER, "sh", "-e", "-c",
+    '/opt/keycloak/bin/kcadm.sh config credentials --server http://127.0.0.1:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1 && /opt/keycloak/bin/kcadm.sh create users -r fixora -s username="$1" -s email="$1" -s firstName=Other -s lastName=Owner -s enabled=true -s emailVerified=true >/dev/null 2>&1 && /opt/keycloak/bin/kcadm.sh set-password -r fixora --username "$1" --new-password "$2" >/dev/null 2>&1',
+    "sh", otherEmail, otherPassword], { stdio: "ignore" });
+  const otherContext = await browser.newContext();
+  const otherPage = await otherContext.newPage();
+  const otherTokens = await nativeGrant(otherPage, otherPassword, otherEmail);
+  assert.equal((await apiRequest(deviceApi, otherTokens.access_token)).status, 404);
+  assert.equal((await apiRequest(deviceApi + "/passport", otherTokens.access_token)).status, 404);
+  assert.equal((await apiRequest(deviceApi, otherTokens.access_token, "DELETE")).status, 404);
+  const otherCreated = await apiRequest("devices", otherTokens.access_token, "POST", { category: "printer", manufacturer: "Synthetic", model: "Other fixture" });
+  assert.equal(otherCreated.status, 201);
+  const otherId = (await otherCreated.json()).data.id;
+  await otherContext.close();
+  console.log("Two real Keycloak accounts were isolated across the device API.");
 
   stage = "administrator assignment and refresh rotation";
   execFileSync("docker", [
@@ -283,6 +342,7 @@ try {
   assert.equal(refresh.status, 200);
   const renewed = await refresh.json();
   assert.equal((await apiRequest("admin/access-check", renewed.access_token)).status, 200);
+  assert.equal((await apiRequest(`devices/${otherId}`, renewed.access_token)).status, 404);
   assert.notEqual((await tokenRequest({
     grant_type: "refresh_token", client_id: "fixora-mobile", refresh_token: tokens.refresh_token,
   })).status, 200);
@@ -319,6 +379,17 @@ try {
   await page.getByRole("link", { name: "Administrator", exact: true }).click();
   await webLocation(page, "/admin");
   await page.getByRole("heading", { name: "Administrator access verified" }).waitFor();
+  stage = "device passport deletion";
+  await page.goto(web + `/my-devices/${deviceId}`);
+  await page.getByRole("button", { name: "Delete record Cleaned exterior" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm deletion" }).click();
+  await page.getByRole("heading", { name: "Cleaned exterior" }).waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Delete device Updated desk monitor" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm deletion" }).click();
+  await webLocation(page, "/my-devices");
+  assert.equal((await apiRequest(deviceApi, logoutTokens.access_token)).status, 404);
+  assert.equal((await apiRequest(`devices/${otherId}`, otherTokens.access_token)).status, 200);
+  console.log("Passport record and device deletion passed without affecting the other owner.");
   await context.close();
   console.log("Administrator web navigation, backend access check and residual JWT behavior passed.");
 } catch (error) {

@@ -25,14 +25,14 @@ export const features = {
     action: "My Devices",
     summary: "Keep model details and maintenance records together in a device passport.",
     emptyTitle: "No device records",
-    emptyText: "Device registration and saved passports are planned. This preview contains no personal device data.",
+    emptyText: "Register your first device to create its private digital passport.",
   },
   "repair-history": {
     title: "Repair History",
     action: "Repair History",
     summary: "Review completed steps, observable evidence, and unresolved checks.",
     emptyTitle: "No repair history",
-    emptyText: "Session summaries will appear here when guided repairs and progress tracking are available.",
+    emptyText: "Guided session summaries will appear when repair workflows are available. Your own maintenance and repair notes are in My Devices.",
   },
   "technician-support": {
     title: "Technician Support",
