@@ -2,6 +2,13 @@
 
 This policy defines intended product behavior for the [MVP](MVP_SCOPE.md). Exact procedures require review against the manufacturer documentation for the device and variant.
 
+## Account identity and access
+
+- Keycloak maintains authentication credentials, email verification and identity roles in a dedicated database. Application profiles contain only the stable issuer/subject mapping, verified email, display and language preferences, account status and timestamps. Passwords and raw access or refresh tokens are excluded from application PostgreSQL storage.
+- The web server stores credentials in a bounded private session store and uses HttpOnly session cookies with CSRF and origin checks. Native clients use SecureStore. FastAPI verifies tokens and denies invalid identities, insufficient roles and disabled application profiles. Protected profile requests are scoped to the authenticated caller.
+- Keycloak infrastructure operators assign privileged roles after appropriate verification. Public registration confers the ordinary user role. Application administration and infrastructure administration require separate authorization. Role and session changes apply at token refresh, with at most five minutes of residual issued access-token lifetime.
+- Keep passwords, tokens, client secrets, authorization parameters and sensitive identity details out of logs. Use approved TLS infrastructure and protected credentials for deployed services. Local Mailpit is for testing registration and recovery. Production mail, physical mobile and deployment security require their respective release validation. [Authentication architecture and production requirements](AUTHENTICATION.md)
+
 ## Repair risk classifications
 
 | Class | Meaning | Required response |

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { EmptyState, PageHeading } from "../../components/ui";
 import { featureIcons } from "../../lib/navigation";
+import { requireProfile } from "../../lib/auth/server";
 
 type PageProps = { params: Promise<{ feature: string }> };
 
@@ -25,6 +26,7 @@ export default async function FeaturePage({ params }: PageProps) {
   const { feature } = await params;
   if (!isFeature(feature)) notFound();
 
+  await requireProfile(`/${feature}`);
   const details = features[feature];
   return (
     <div className="page-content">

@@ -1,13 +1,14 @@
 # Architecture
 
-This document describes the planned first functional release and its extension points. Step 3 adds PostgreSQL 17 with pgvector and PostGIS, isolated bootstrap, migration, and runtime roles, async pooled sessions, and a separate database readiness endpoint. The Next.js and Expo previews continue using application liveness. [Database infrastructure](DATABASE.md) The [requirements](SRS.md) define observable behavior. The [roadmap](ROADMAP.md) determines when components enter the repository.
+This document describes the first functional release and its extension points. Steps 3 and 4 implement PostgreSQL 17 with isolated database roles, async pooled sessions, a separate readiness endpoint, and Keycloak authentication for web and native clients. [Database infrastructure](DATABASE.md) · [Authentication architecture](AUTHENTICATION.md) The [requirements](SRS.md) define observable behavior. The [roadmap](ROADMAP.md) determines when components enter the repository.
 
 ## System architecture
 
 ```mermaid
 flowchart LR
     Owner["Device owner"] --> Client["Next.js web client"]
-    Client <-->|"OIDC sign-in"| IdP["Identity provider"]
+    Mobile["Expo Android and iOS"] <-->|"OIDC with PKCE"| IdP["Keycloak"]
+    Client <-->|"OIDC with PKCE"| IdP
 
     subgraph App["Fixora application trust boundary"]
         API["FastAPI HTTP and live session adapters"]
@@ -25,7 +26,9 @@ flowchart LR
     end
 
     Client <-->|"HTTPS and WSS"| API
+    Mobile <-->|"Bearer access token"| API
     API -->|"Validate identity tokens"| IdP
+    IdP --> Identity["Separate identity database"]
     AI <-->|"Authorized inference inputs and typed results"| Provider["Approved AI and speech providers"]
     Reviewer["Authorized reviewer"] -->|"Approve versions and withdraw procedures"| API
 ```
@@ -35,13 +38,17 @@ flowchart LR
 | Location | Responsibility |
 | --- | --- |
 | [Web](../apps/web/) | Account and device UX, capture controls, session playback, visual overlays, citations and summary views. Browser state reconciles with the server's acknowledged state. |
-| [Mobile](../apps/mobile/) | Expo navigation and connection preview. Reuse application contracts and accessible interaction patterns for future native live guidance. |
+| [Mobile](../apps/mobile/) | Expo native authentication, protected navigation, profile and connection preview. Reuse application contracts and accessible interaction patterns for future native live guidance. |
 | [Backend](../backend/) | FastAPI endpoints under `/api/v1`, live-session transport, consent, authorization, procedure eligibility, state transitions, summaries and persistence via repository interfaces. |
 | [AI](../ai/) | Injectable adapters for retrieval, model inference, audio, vision and evidence assessment. Return typed proposals and citations. Backend policy owns side effects and user-facing guidance. |
 | [Simulation](../simulation/) and [IoT](../iot/) | Future simulation assets and rules, and separate telemetry ingestion and device identity. Use versioned contracts with Passport and approved procedures. |
 | [Infrastructure](../infrastructure/) | Environment definitions, deployment, provider and secret configuration, monitoring and disaster recovery. |
 
 Transport adapters depend on typed application services. Services own authorization, transaction boundaries and policy. Repository adapters implement persistence and provide the scoped read interfaces shown between AI and the stores. Keep initial AI adapters in the backend deployable and isolate provider code behind interfaces for evidence, retrieval and synthesis. Expensive ingestion and optional inference workers can move outside the request process when measured load warrants it.
+
+## Implemented identity boundary
+
+Keycloak's `fixora` realm issues access tokens for `fixora-api` to the confidential web client and native public client. The API validates signing keys, token type, issuer, audience, authorized client, expiration and roles before provisioning or loading the caller's profile from PostgreSQL. The unique issuer/subject pair identifies the account. Web tokens stay on the server, native tokens use SecureStore, and both clients protect application routes. The API owns resource and role authorization. See the [authentication guide](AUTHENTICATION.md) for sequence diagrams, token lifetimes, roles and deployment requirements.
 
 ## Real-time camera and voice
 

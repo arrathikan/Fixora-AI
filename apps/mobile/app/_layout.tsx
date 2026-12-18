@@ -2,9 +2,11 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppProviders, useTheme } from "../components/providers";
+import { AuthProvider, useAuth } from "../components/auth-provider";
 
 function AppNavigator() {
   const { colors, dark } = useTheme();
+  const auth = useAuth();
   return (
     <>
       <StatusBar style={dark ? "light" : "dark"} />
@@ -15,8 +17,12 @@ function AppNavigator() {
         contentStyle: { backgroundColor: colors.background },
       }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="live-repair" options={{ title: "Live Repair" }} />
-        <Stack.Screen name="settings" options={{ title: "Settings" }} />
+        <Stack.Protected guard={auth.canAccessWorkspace} redirectTo="(tabs)">
+          <Stack.Screen name="live-repair" options={{ title: "Live Repair" }} />
+          <Stack.Screen name="settings" options={{ title: "Settings" }} />
+        </Stack.Protected>
+        <Stack.Screen name="auth/callback" options={{ title: "Sign in", headerShown: false }} />
+        <Stack.Screen name="auth/logout" options={{ title: "Sign out", headerShown: false }} />
         <Stack.Screen name="about" options={{ title: "About" }} />
       </Stack>
     </>
@@ -26,7 +32,7 @@ function AppNavigator() {
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <AppProviders><AppNavigator /></AppProviders>
+      <AppProviders><AuthProvider><AppNavigator /></AuthProvider></AppProviders>
     </SafeAreaProvider>
   );
 }

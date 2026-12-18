@@ -3,7 +3,16 @@
   "compilerOptions": {
     "strict": true,
     "allowImportingTsExtensions": true,
-    "types": ["node", "react", "react-native"]
+    "types": [
+      "node",
+      "react",
+      "react-native"
+    ]
   },
-  "include": ["app/**/*.tsx", "components/**/*.ts", "components/**/*.tsx"]
+  "include": [
+    "app/**/*.tsx",
+    "components/**/*.ts",
+    "components/**/*.tsx",
+    "lib/**/*.ts"
+  ]
 }

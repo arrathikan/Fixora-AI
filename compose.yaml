@@ -40,8 +40,117 @@ services:
       start_period: 15s
       retries: 8
 
+
+  keycloak-db-init:
+    image: fixora-postgres:17
+    profiles: [auth]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/provision-database.sh"]
+    environment:
+      POSTGRES_USER: ${FIXORA_POSTGRES_USER:-fixora_admin}
+      POSTGRES_PASSWORD: ${FIXORA_POSTGRES_PASSWORD:?Generate PostgreSQL credentials first}
+      POSTGRES_DB: ${FIXORA_POSTGRES_DATABASE:-fixora_ai}
+      FIXORA_DB_USER: ${FIXORA_DB_USER:-fixora_app}
+      FIXORA_MIGRATION_DB_USER: ${FIXORA_MIGRATION_DB_USER:-fixora_migrator}
+      FIXORA_KC_DATABASE: ${FIXORA_KC_DATABASE:-fixora_identity}
+      FIXORA_KC_DB_USER: ${FIXORA_KC_DB_USER:-fixora_keycloak}
+      FIXORA_KC_DB_PASSWORD: ${FIXORA_KC_DB_PASSWORD:-}
+      FIXORA_KC_ADMIN_PASSWORD: ${FIXORA_KC_ADMIN_PASSWORD:-}
+      FIXORA_WEB_CLIENT_SECRET: ${FIXORA_WEB_CLIENT_SECRET:-}
+    volumes:
+      - ./infrastructure/keycloak/provision-database.sh:/provision-database.sh:ro
+    networks: [database]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
+    container_name: ${FIXORA_KC_CONTAINER:-fixora-keycloak}
+    profiles: [auth]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak-db-init:
+        condition: service_completed_successfully
+    command: ["start-dev", "--import-realm"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 1g
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/${FIXORA_KC_DATABASE:-fixora_identity}
+      KC_DB_USERNAME: ${FIXORA_KC_DB_USER:-fixora_keycloak}
+      KC_DB_PASSWORD: ${FIXORA_KC_DB_PASSWORD:-}
+      KC_DB_POOL_INITIAL_SIZE: "2"
+      KC_DB_POOL_MIN_SIZE: "2"
+      KC_DB_POOL_MAX_SIZE: "10"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${FIXORA_KC_ADMIN_USER:-fixora_owner}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${FIXORA_KC_ADMIN_PASSWORD:-}
+      KC_HOSTNAME: ${FIXORA_KC_ORIGIN:-http://localhost:8082}
+      KC_HOSTNAME_ADMIN: ${FIXORA_KC_ADMIN_ORIGIN:-http://localhost:8082}
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+      FIXORA_WEB_CLIENT_SECRET: ${FIXORA_WEB_CLIENT_SECRET:-}
+      FIXORA_WEB_ORIGIN: ${FIXORA_WEB_ORIGIN:-http://localhost:3000}
+      FIXORA_KC_SMTP_HOST: ${FIXORA_KC_SMTP_HOST:-mailpit}
+      FIXORA_KC_SMTP_PORT: ${FIXORA_KC_SMTP_PORT:-1025}
+      FIXORA_KC_SMTP_FROM: ${FIXORA_KC_SMTP_FROM:-fixora@example.test}
+      FIXORA_KC_SMTP_AUTH: ${FIXORA_KC_SMTP_AUTH:-false}
+      FIXORA_KC_SMTP_USER: ${FIXORA_KC_SMTP_USER:-}
+      FIXORA_KC_SMTP_PASSWORD: ${FIXORA_KC_SMTP_PASSWORD:-}
+      FIXORA_KC_SMTP_STARTTLS: ${FIXORA_KC_SMTP_STARTTLS:-false}
+      FIXORA_KC_SMTP_SSL: ${FIXORA_KC_SMTP_SSL:-false}
+    ports:
+      - target: 8080
+        published: "${FIXORA_KC_PORT:-8082}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    volumes:
+      - ./infrastructure/keycloak/fixora-realm.json:/opt/keycloak/data/import/fixora-realm.json:ro
+    networks: [database, identity]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          bash -ec 'exec 3<>/dev/tcp/127.0.0.1/9000;
+          printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3;
+          IFS= read -r status <&3; [[ "$$status" == *" 200 "* ]]'
+      interval: 5s
+      timeout: 5s
+      start_period: 45s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    profiles: [auth-mail]
+    container_name: ${FIXORA_MAIL_CONTAINER:-fixora-mailpit}
+    ports:
+      - target: 8025
+        published: "${FIXORA_MAIL_PORT:-8025}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    networks: [identity]
+
+  keycloak-mobile-proxy:
+    image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    profiles: [mobile-lan]
+    container_name: ${FIXORA_PROXY_CONTAINER:-fixora-keycloak-mobile}
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    ports:
+      - target: 8080
+        published: "${FIXORA_KC_LAN_PORT:-8083}"
+        host_ip: ${FIXORA_KC_LAN_BIND:-127.0.0.1}
+        protocol: tcp
+    volumes:
+      - ./infrastructure/keycloak/mobile-proxy.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [identity]
+
 networks:
   database:
+  identity:
 
 volumes:
   postgres_data:

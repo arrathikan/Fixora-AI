@@ -62,6 +62,9 @@ async def test_openapi_lists_endpoints(client):
         "/api/v1/health",
         "/api/v1/ready",
         "/api/v1/version",
+        "/api/v1/users/me",
+        "/api/v1/auth/status",
+        "/api/v1/admin/access-check",
     }
 
 
@@ -141,3 +144,16 @@ async def test_cors_rejects_unconfigured_origin(client):
     assert response.status_code == 400
     assert "Access-Control-Allow-Origin" not in response.headers
     assert UUID(response.headers["X-Request-ID"]).version == 4
+
+
+async def test_cors_allows_authenticated_profile_patch(client):
+    response = await client.options(
+        "/api/v1/users/me",
+        headers={
+            "Origin": "http://localhost:3100",
+            "Access-Control-Request-Method": "PATCH",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:3100"

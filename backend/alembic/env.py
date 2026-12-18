@@ -8,6 +8,7 @@ from sqlalchemy.pool import NullPool
 from alembic import context
 from app.db.base import APPLICATION_SCHEMA, MIGRATION_SCHEMA, Base
 from app.db.config import MigrationSettings
+from app.models.user import UserProfile as UserProfile
 
 config = context.config
 if config.config_file_name is not None:

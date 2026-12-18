@@ -16,7 +16,9 @@ def error_response(
         error=ErrorDetail(code=code, message=message), request_id=request.state.request_id
     )
     return JSONResponse(
-        status_code=status, content=content.model_dump(mode="json"), headers=headers
+        status_code=status,
+        content=content.model_dump(mode="json"),
+        headers={"Cache-Control": "no-store", **(headers or {})},
     )
 
 

@@ -3,6 +3,7 @@ import os
 import re
 from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
+from time import time
 from types import SimpleNamespace
 
 import pytest
@@ -101,13 +102,15 @@ def test_migration_upgrade_downgrade_and_reupgrade(credentials, migrated):
         finally:
             await database.close()
 
-    asyncio.run(check_state("0001", True))
-    command.downgrade(migrated, "base")
+    asyncio.run(check_state("0002", True))
     try:
+        command.downgrade(migrated, "0001")
+        asyncio.run(check_state("0001", True))
+        command.downgrade(migrated, "base")
         asyncio.run(check_state(None, False))
     finally:
         command.upgrade(migrated, "head")
-    asyncio.run(check_state("0001", True))
+    asyncio.run(check_state("0002", True))
 
 
 @pytest.mark.anyio
@@ -236,3 +239,110 @@ async def test_readiness_and_liveness_with_real_postgresql(credentials, migrated
             "code": "DATABASE_UNAVAILABLE",
             "message": "Database unavailable",
         }
+
+
+@pytest.mark.anyio
+async def test_profiles_provision_concurrently_and_enforce_identity_roles(credentials, migrated):
+    from sqlalchemy import func, select, update
+
+    from app.models.user import UserProfile
+    from tests.oidc_helpers import ISSUER, KeycloakKeys, SigningIdentity
+
+    runtime, _migration = credentials
+    signing_key = SigningIdentity.create("profile-testing-key")
+    keycloak = KeycloakKeys([signing_key])
+    app = create_app(
+        Settings(_env_file=None, env="test", oidc_issuer=ISSUER),
+        database_settings=runtime,
+        jwks_transport=keycloak.transport(),
+    )
+    owner = Database(runtime)
+    default_token = signing_key.token(iat=int(time()) - 60)
+    another_token = signing_key.token(sub="other-profile")
+    admin_token = signing_key.token(realm_access={"roles": ["admin", "user"]})
+    default_headers = {"Authorization": f"Bearer {default_token}"}
+    another_headers = {"Authorization": f"Bearer {another_token}"}
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    try:
+        async with (
+            LifespanManager(app) as lifetime,
+            AsyncClient(
+                transport=ASGITransport(app=lifetime.app), base_url="http://test"
+            ) as client,
+        ):
+            responses = await asyncio.gather(
+                *[client.get("/api/v1/users/me", headers=default_headers) for _ in range(6)]
+            )
+            assert all(response.status_code == 200 for response in responses)
+            ids = {response.json()["data"]["id"] for response in responses}
+            assert len(ids) == 1
+            first = responses[0].json()["data"]
+            assert first["identity_subject"] == "test-subject"
+            assert first["roles"] == ["user"]
+            assert first["preferred_language"] == "en"
+            assert first["email"] == "fixture@example.test"
+
+            other = await client.get("/api/v1/users/me", headers=another_headers)
+            assert other.json()["data"]["email"] == first["email"]
+            assert other.json()["data"]["id"] not in ids
+
+            profile = await client.patch(
+                "/api/v1/users/me",
+                headers=default_headers,
+                json={"display_name": "Updated profile", "preferred_language": "ta"},
+            )
+            assert profile.status_code == 200
+            assert profile.json()["data"]["display_name"] == "Updated profile"
+            assert profile.json()["data"]["preferred_language"] == "ta"
+            assert (await client.get("/api/v1/users/me", headers=another_headers)).json()["data"][
+                "display_name"
+            ] != "Updated profile"
+
+            newer_token = signing_key.token(email="updated@example.test", azp="fixora-mobile")
+            newer_profile = await client.get(
+                "/api/v1/users/me", headers={"Authorization": f"Bearer {newer_token}"}
+            )
+            assert newer_profile.status_code == 200
+            assert newer_profile.json()["data"]["id"] == first["id"]
+            assert newer_profile.json()["data"]["email"] == "updated@example.test"
+            assert newer_profile.json()["data"]["display_name"] == "Updated profile"
+            previous_token_profile = await client.get("/api/v1/users/me", headers=default_headers)
+            assert previous_token_profile.json()["data"]["email"] == "updated@example.test"
+
+            for key, value in {
+                "roles": ["admin"],
+                "identity_subject": "other-profile",
+                "identity_issuer": "fake",
+                "account_status": "active",
+                "email": "fake@example.test",
+            }.items():
+                denied = await client.patch(
+                    "/api/v1/users/me", headers=default_headers, json={key: value}
+                )
+                assert denied.status_code == 422
+            status = await client.get("/api/v1/auth/status", headers=default_headers)
+            assert status.json()["data"] == {
+                "authenticated": True,
+                "identity_subject": "test-subject",
+                "roles": ["user"],
+            }
+
+            denied = await client.get("/api/v1/admin/access-check", headers=default_headers)
+            assert denied.status_code == 403
+            allowed = await client.get("/api/v1/admin/access-check", headers=admin_headers)
+            assert allowed.status_code == 200
+
+            async with owner.sessions() as session, session.begin():
+                total = await session.scalar(select(func.count()).select_from(UserProfile))
+                assert total == 2
+                await session.execute(
+                    update(UserProfile)
+                    .where(UserProfile.identity_subject == "test-subject")
+                    .values(account_status="disabled")
+                )
+            for path in ("/users/me", "/auth/status", "/admin/access-check"):
+                denied = await client.get("/api/v1" + path, headers=admin_headers)
+                assert denied.status_code == 403
+    finally:
+        await owner.close()

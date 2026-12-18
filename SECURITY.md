@@ -2,7 +2,11 @@
 
 ## Supported status
 
-Fixora AI provides a development preview with an application health API and web and mobile navigation. There is currently no supported deployment or released software version. This policy covers reports about this repository and will be extended before public deployment.
+Fixora AI provides a development preview with an application health API, PostgreSQL-backed profiles and Keycloak authentication for its web and mobile clients. There is currently no supported deployment or released software version. This policy covers reports about this repository and will be extended before public deployment.
+
+## Authentication controls
+
+The API accepts verified Keycloak bearer access tokens with the required issuer, signature, token type, audience, role and authorized client. Protected profile requests use the caller's identity, and privileged actions require backend role checks. Web sessions use HttpOnly cookies and origin and CSRF checks. Native credentials are stored through Expo SecureStore. Keycloak uses a separate restricted identity database. The development configuration keeps administration and test email interfaces local. Production requires HTTPS, protected secrets, approved SMTP, coordinated session/rate-limit stores for multiple instances, and operational access and backup controls. Logout terminates local and identity sessions where available. Issued JWTs may remain valid for their remaining five-minute lifetime. [Authentication requirements](docs/AUTHENTICATION.md)
 
 ## Report a concern privately
 

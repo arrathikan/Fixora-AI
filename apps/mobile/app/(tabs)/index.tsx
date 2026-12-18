@@ -2,8 +2,10 @@ import { features } from "@fixora/shared/features";
 import { brand, radius, space, type } from "@fixora/shared/tokens";
 import { StyleSheet, Text, View } from "react-native";
 import { BackendBadge, HeroButton, Icon, NavCard, Screen, SectionTitle, StatusBadge } from "../../components/ui";
+import { useAuth } from "../../components/auth-provider";
 
 export default function HomeScreen() {
+  const auth = useAuth();
   return (
     <Screen>
       <View style={styles.hero}>
@@ -12,7 +14,7 @@ export default function HomeScreen() {
           Repair smarter.{"\n"}<Text style={styles.accent}>See the next step.</Text>
         </Text>
         <Text style={styles.description}>A repair copilot in development for guided troubleshooting and visible step checks.</Text>
-        <HeroButton href="/live-repair" title="Start Live Repair" />
+        <HeroButton href={auth.canAccessWorkspace ? "/live-repair" : "/login"} title={auth.canAccessWorkspace ? "Start Live Repair" : "Sign in to start"} />
       </View>
       <View style={styles.badges}>
         <StatusBadge label="Development preview" />
@@ -20,8 +22,9 @@ export default function HomeScreen() {
       </View>
       <View style={styles.links}>
         <SectionTitle>Device workspace</SectionTitle>
-        <NavCard href="/my-devices" title="My Devices" summary={features["my-devices"].summary} icon="devices" />
-        <NavCard href="/repair-history" title="Repair History" summary={features["repair-history"].summary} icon="history" />
+        <NavCard href={auth.canAccessWorkspace ? "/my-devices" : "/login"} title="My Devices" summary={features["my-devices"].summary} icon="devices" />
+        <NavCard href={auth.canAccessWorkspace ? "/repair-history" : "/login"} title="Repair History" summary={features["repair-history"].summary} icon="history" />
+        <NavCard href="/about" title="About Fixora AI" summary="Development status and repair scope" icon="about" />
       </View>
     </Screen>
   );

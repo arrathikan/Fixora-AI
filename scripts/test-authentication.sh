@@ -1,0 +1,133 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+suffix=$(openssl rand -hex 6)
+project="fixora-auth-test-$suffix"
+test_dir=$(mktemp -d)
+chmod 700 "$test_dir"
+backend_pid=
+web_pid=
+
+# Hold sockets together while selecting distinct local ports. Compose rejects any later collision.
+ports=$(python3 - <<'PY'
+import socket
+ports = [socket.socket() for _ in range(3)]
+for port in ports:
+    port.bind(("127.0.0.1", 0))
+print(" ".join(str(port.getsockname()[1]) for port in ports))
+PY
+)
+set -- "${1:-}" $ports
+mode=$1
+export FIXORA_KC_PORT=$2
+export FIXORA_PORT=$3
+web_port=$4
+
+export FIXORA_POSTGRES_CONTAINER="$project-postgres"
+export FIXORA_POSTGRES_DATABASE="fixora_auth_test_$suffix"
+export FIXORA_POSTGRES_PORT=0
+export FIXORA_POSTGRES_USER=fixora_admin FIXORA_DB_USER=fixora_app
+export FIXORA_MIGRATION_DB_USER=fixora_migrator
+export FIXORA_KC_CONTAINER="$project-keycloak" FIXORA_MAIL_CONTAINER="$project-mailpit"
+export FIXORA_PROXY_CONTAINER="$project-proxy"
+export FIXORA_KC_DATABASE="fixora_identity_test_$suffix" FIXORA_KC_DB_USER=fixora_keycloak
+export FIXORA_KC_ADMIN_USER=fixora_owner
+export FIXORA_MAIL_PORT=0 FIXORA_KC_LAN_PORT=0 FIXORA_KC_LAN_BIND=127.0.0.1
+FIXORA_POSTGRES_PASSWORD=$(openssl rand -hex 24)
+FIXORA_DB_PASSWORD=$(openssl rand -hex 24)
+FIXORA_MIGRATION_DB_PASSWORD=$(openssl rand -hex 24)
+FIXORA_KC_DB_PASSWORD=$(openssl rand -hex 24)
+FIXORA_KC_ADMIN_PASSWORD=$(openssl rand -hex 24)
+FIXORA_WEB_CLIENT_SECRET=$(openssl rand -hex 32)
+export FIXORA_POSTGRES_PASSWORD FIXORA_DB_PASSWORD FIXORA_MIGRATION_DB_PASSWORD
+export FIXORA_KC_DB_PASSWORD FIXORA_KC_ADMIN_PASSWORD FIXORA_WEB_CLIENT_SECRET
+export FIXORA_KC_ORIGIN="http://localhost:$FIXORA_KC_PORT"
+export FIXORA_KC_ADMIN_ORIGIN="$FIXORA_KC_ORIGIN"
+export FIXORA_OIDC_ISSUER="$FIXORA_KC_ORIGIN/realms/fixora"
+export FIXORA_WEB_ORIGIN="http://localhost:$web_port"
+export FIXORA_WEB_ALLOW_INSECURE_HTTP=true
+export FIXORA_KC_SMTP_HOST=mailpit FIXORA_KC_SMTP_PORT=1025 FIXORA_KC_SMTP_FROM=fixora@example.test
+export FIXORA_KC_SMTP_AUTH=false FIXORA_KC_SMTP_USER= FIXORA_KC_SMTP_PASSWORD=
+export FIXORA_KC_SMTP_STARTTLS=false FIXORA_KC_SMTP_SSL=false
+
+compose() {
+    docker compose --project-name "$project" --env-file /dev/null "$@"
+}
+cleanup() {
+    result=$?
+    trap - EXIT
+    if [ "$result" -ne 0 ] && [ -f "$test_dir/web.log" ]; then
+        # These messages use fixed categories and contain no provider response or query data.
+        awk '/^Web authentication (failed|rejected): / { print }' "$test_dir/web.log"
+    fi
+    if [ "$result" -ne 0 ] && [ -f "$test_dir/backend.log" ]; then
+        awk '/"event": "auth_rejected"/ { print }' "$test_dir/backend.log"
+    fi
+    if [ -n "$web_pid" ]; then kill "$web_pid" 2>/dev/null || true; wait "$web_pid" 2>/dev/null || true; fi
+    if [ -n "$backend_pid" ]; then kill "$backend_pid" 2>/dev/null || true; wait "$backend_pid" 2>/dev/null || true; fi
+    if ! compose --profile auth --profile auth-mail --profile mobile-lan down --volumes; then
+        result=1
+    fi
+    rm -f "$test_dir/backend.log" "$test_dir/web.log"
+    rmdir "$test_dir"
+    exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+compose --profile auth --profile auth-mail --profile mobile-lan up --build --wait \
+    --wait-timeout 240 keycloak mailpit keycloak-mobile-proxy
+kc_discovery="$FIXORA_OIDC_ISSUER/.well-known/openid-configuration"
+curl -fsS "$kc_discovery" -o /dev/null
+proxy_address=$(compose port keycloak-mobile-proxy 8080)
+test "$(curl -sS -o /dev/null -w '%{http_code}' "http://$proxy_address/admin/")" = 404
+test "$(curl -sS -o /dev/null -w '%{http_code}' "http://$proxy_address/realms/master/")" = 404
+curl -fsS "http://$proxy_address/realms/fixora/.well-known/openid-configuration" -o /dev/null
+access=$(compose exec -T postgres psql -XAtq -U "$FIXORA_POSTGRES_USER" -d postgres \
+    -v ON_ERROR_STOP=1 -v identity_database="$FIXORA_KC_DATABASE" <<'SQL'
+SELECT has_database_privilege('fixora_app', :'identity_database', 'CONNECT');
+SQL
+)
+test "$access" = f
+echo "Keycloak discovery and restricted mobile proxy passed."
+
+if [ "$mode" = "--identity-only" ]; then
+    docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}, {{.CPUPerc}} CPU' "$FIXORA_KC_CONTAINER" "$FIXORA_POSTGRES_CONTAINER"
+    exit 0
+fi
+if [ -n "$mode" ]; then
+    echo "Unknown test option" >&2
+    exit 1
+fi
+
+db_address=$(compose port postgres 5432)
+export FIXORA_DB_HOST=127.0.0.1 FIXORA_DB_PORT="${db_address##*:}" FIXORA_DB_DATABASE="$FIXORA_POSTGRES_DATABASE"
+export FIXORA_DB_SSLMODE=disable
+export FIXORA_MIGRATION_DB_HOST="$FIXORA_DB_HOST" FIXORA_MIGRATION_DB_PORT="$FIXORA_DB_PORT"
+export FIXORA_MIGRATION_DB_DATABASE="$FIXORA_DB_DATABASE" FIXORA_MIGRATION_DB_SSLMODE=disable
+export FIXORA_MIGRATION_DB_RUNTIME_ROLE="$FIXORA_DB_USER"
+export FIXORA_ENV=test FIXORA_HOST=127.0.0.1
+export FIXORA_CORS_ORIGINS="[\"$FIXORA_WEB_ORIGIN\"]"
+export FIXORA_API_BASE_URL="http://127.0.0.1:$FIXORA_PORT"
+export NEXT_PUBLIC_API_BASE_URL="$FIXORA_API_BASE_URL"
+export FIXORA_MAIL_API_URL="http://$(compose port mailpit 8025)"
+export NEXT_TELEMETRY_DISABLED=1
+
+uv run --directory backend --locked alembic upgrade head
+(cd backend && exec .venv/bin/python -m app) > "$test_dir/backend.log" 2>&1 &
+backend_pid=$!
+curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$FIXORA_API_BASE_URL/api/v1/ready" -o /dev/null
+
+if [ "${FIXORA_WEB_BUILD_MODE:-}" = webpack ]; then
+    npm run build --workspace @fixora/web -- --webpack
+else
+    npm run build --workspace @fixora/web
+fi
+(cd apps/web && exec node ../../node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port "$web_port") > "$test_dir/web.log" 2>&1 &
+web_pid=$!
+curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$FIXORA_WEB_ORIGIN/" -o /dev/null
+
+node scripts/authentication.e2e.mjs
+docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}, {{.CPUPerc}} CPU' "$FIXORA_KC_CONTAINER" "$FIXORA_POSTGRES_CONTAINER"

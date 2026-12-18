@@ -49,7 +49,7 @@ The planned FastAPI application will own authorization, consent and repair progr
 | AI | Multimodal and speech adapters, curated RAG, typed orchestration | Gemini Live candidate for multimodal analysis. LangGraph, LangChain and MCP as needed. PyTorch, Scikit-learn, XGBoost, YOLO, OpenCV, SAM, SigLIP and Librosa for evaluation |
 | Data | PostgreSQL 17 with pgvector and PostGIS | Vector search and geospatial workloads. Neo4j, Redis and object storage where appropriate |
 | Realtime and visualization | WebSocket and 2D overlays | WebRTC, MQTT, RabbitMQ, Three.js, Blender, ARKit, ARCore, object tracking and temporal action recognition |
-| Operations | Docker, Docker Compose and GitHub Actions as development progresses | Keycloak or managed OIDC, AWS, MLflow, DVC, Langfuse, Prometheus and Grafana |
+| Identity and operations | Keycloak OIDC, Docker Compose and GitHub Actions | Hosted identity deployment, AWS, MLflow, DVC, Langfuse, Prometheus and Grafana |
 
 The [technology plan](docs/TECH_STACK.md) defines which dependencies to introduce at each stage and how to evaluate alternatives.
 
@@ -61,14 +61,14 @@ apps/
 backend/
   alembic/
   app/
-    api/  core/  db/  models/  schemas/  repositories/  services/
+    api/  auth/  core/  db/  models/  schemas/  repositories/  services/
   integration_tests/  tests/
 ai/
   agents/  vision/  audio/  multimodal/  rag/  knowledge_graph/
   verification/  training/  evaluation/
 simulation/  iot/  datasets/
 infrastructure/
-  postgres/
+  postgres/  keycloak/
 scripts/  docs/
 packages/
   shared/
@@ -80,13 +80,15 @@ CONTRIBUTING.md  README.md  SECURITY.md
 
 ## Roadmap and current status
 
-**Step 3 adds database infrastructure.** Docker Compose provides PostgreSQL 17 with pgvector and PostGIS, separate database roles, pooled async FastAPI sessions, and Alembic. The Next.js and Expo previews use the application liveness check. Accounts, devices, repair workflows, live media, and AI are planned.
+**Step 4 adds authentication and authorization.** Keycloak provides hosted account registration, verification, sign-in, password recovery and role management. Next.js and Expo use OIDC with PKCE. FastAPI validates access tokens and persists user profiles in PostgreSQL. The database infrastructure from Step 3 remains in place. Physical Android and iOS authentication tests are pending.
 
-The [20-stage roadmap](docs/ROADMAP.md) continues with identity and authorization. It then adds the device passport, live media, manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
+The [20-stage roadmap](docs/ROADMAP.md) next adds the device passport, followed by live media, manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
 
 - [Project vision](docs/PROJECT_VISION.md)
 - [Software requirements specification](docs/SRS.md)
 - [MVP scope and release criteria](docs/MVP_SCOPE.md)
+- [Authentication and authorization](docs/AUTHENTICATION.md)
+- [Database infrastructure](docs/DATABASE.md)
 - [Safety and privacy policy](docs/SAFETY_AND_PRIVACY.md)
 - [AI evaluation plan](docs/AI_EVALUATION.md)
 - [Contribution guide](CONTRIBUTING.md)
@@ -98,27 +100,24 @@ Install Git, [Node.js 24 LTS](https://nodejs.org/en/download) (24.3 or newer), a
 
 ### Install
 
-From the repository root, copy the app-specific templates. Existing local configuration is kept.
+From the repository root, install the locked dependencies.
 
 ```sh
-cp -n backend/.env.example backend/.env
-cp -n apps/web/.env.example apps/web/.env.local
-cp -n apps/mobile/.env.example apps/mobile/.env.local
 uv sync --directory backend --locked --python 3.12
 npm ci
 ```
 
-### Start PostgreSQL
+### Start PostgreSQL and Keycloak
 
-Start Docker Desktop and check that port 5435 is free. On a fresh checkout, generate the local credentials, start PostgreSQL, and apply the baseline.
+Start Docker Desktop and check that ports 5435, 8082 and 8025 are free. On a fresh checkout, generate local credentials, start PostgreSQL, Keycloak and optional local mail testing, and apply the migrations.
 
 ```sh
-scripts/configure-database.sh
-docker compose up --build --wait postgres
+scripts/configure-auth.sh
+docker compose --profile auth --profile auth-mail up --build --wait keycloak mailpit
 uv run --directory backend --locked alembic upgrade head
 ```
 
-Use the [database guide](docs/DATABASE.md) for existing env files, port changes, extension verification, backups, and safe shutdown. Run `scripts/test-database.sh` for the disposable PostgreSQL integration suite.
+If auth credentials already exist, use the [authentication guide](docs/AUTHENTICATION.md) to align them. Use the [database guide](docs/DATABASE.md) for port changes, extension verification, backups and safe shutdown.
 
 ### Run
 
@@ -128,27 +127,26 @@ Run each command from the repository root in its own terminal.
 | --- | --- | --- |
 | FastAPI | `uv run --directory backend --locked python -m app` | http://127.0.0.1:8000 |
 | Next.js | `npm run dev --workspace @fixora/web` | http://localhost:3000 |
-| Expo | `npm run start --workspace @fixora/mobile -- --lan` | Metro on port 8081 |
+| Expo | `npm run start --workspace @fixora/mobile -- --dev-client --lan` | Metro on port 8081 |
 
-The API exposes `GET /health`, `GET /api/v1/health`, `GET /api/v1/ready`, and `GET /api/v1/version`. Readiness checks PostgreSQL. The two health routes report application liveness. Inspect [Swagger UI](http://127.0.0.1:8000/docs) locally and open either client's **Settings** to check the live backend. Production web builds embed the public API URL at build time. Restart a development server or rebuild an export after changing its client environment.
+Open [Fixora web](http://localhost:3000) and register or sign in. Verification and recovery emails are captured by [Mailpit](http://localhost:8025). Keycloak's administration page is local at [localhost:8082](http://localhost:8082/admin/). The public API exposes `GET /health`, `GET /api/v1/health`, `GET /api/v1/ready`, and `GET /api/v1/version`. Readiness checks PostgreSQL. Protected endpoints provide profile, authentication status and administrator access verification. Inspect [Swagger UI](http://127.0.0.1:8000/docs) locally. Restart development servers or rebuild exports after changing client configuration.
 
 | Location | Variable | Purpose |
 | --- | --- | --- |
 | Backend | `FIXORA_APP_NAME`, `FIXORA_APP_VERSION`, `FIXORA_ENV` | Application identity and development, test, or production environment |
 | Backend | `FIXORA_HOST`, `FIXORA_PORT`, `FIXORA_LOG_LEVEL` | Bind address, port, and structured application log threshold |
 | Backend | `FIXORA_CORS_ORIGINS` | JSON array of exact browser origins, including any non-default port |
+| Backend and web server | `FIXORA_OIDC_ISSUER` | Canonical Keycloak issuer |
+| Web server | `FIXORA_WEB_ORIGIN`, `FIXORA_WEB_CLIENT_SECRET`, `FIXORA_API_BASE_URL` | OIDC callback origin, server-only client credential, and backend URL |
 | Web | `NEXT_PUBLIC_API_BASE_URL` | HTTP(S) backend origin without a path |
 | Mobile | `EXPO_PUBLIC_API_BASE_URL` | HTTP(S) backend origin reachable from the emulator or device |
+| Mobile | `EXPO_PUBLIC_OIDC_ISSUER` | Canonical Keycloak issuer reachable from the device |
 
-The client URL variables are public and must never contain credentials. The backend accepts configured browser origins for read-only requests. The native client connects directly. For a different backend port, change `FIXORA_PORT` and both client URLs. For a different web port, pass `-- --port 3100` to the web command and add the exact web origin to `FIXORA_CORS_ORIGINS`. For a different Metro port, pass `--lan --port 8082` to the Expo command. Leave existing listeners running.
+Client URL variables are public and must never contain credentials. The native client connects directly and the web server forwards authenticated profile operations to FastAPI. For a different web port, update the web origin in the realm and both web/Compose configuration, plus `FIXORA_CORS_ORIGINS`. See the [authentication environment reference](docs/AUTHENTICATION.md#environment-configuration).
 
 ### Test on an iPhone or Android phone
 
-1. Put the phone and Mac on the same trusted Wi-Fi network. Find the Mac's LAN IPv4 address in **System Settings → Wi-Fi → Details → TCP/IP**, or run `ipconfig getifaddr en0` if Wi-Fi uses that interface.
-2. Set `FIXORA_HOST=0.0.0.0` in `backend/.env` for the LAN test. Set `EXPO_PUBLIC_API_BASE_URL` in `apps/mobile/.env.local` to `http://<mac-lan-ip>:8000` (adjust the port if necessary). A phone's loopback address refers to the phone.
-3. Start or restart FastAPI and open `http://<mac-lan-ip>:8000/api/v1/health` from the phone's browser to verify reachability. Allow local-network access for Expo Go if prompted.
-4. Start Expo in LAN mode and open its QR code with a matching Expo Go SDK. On iPhone, sign the CLI and Expo Go into the same Expo account if prompted. Open **Profile → Settings** and choose **Check again** to verify the app connection. If it cannot connect, check that the Mac firewall permits the local connection and that the Wi-Fi network allows traffic between devices. [Expo device setup](https://docs.expo.dev/get-started/start-developing/)
-5. Restore `FIXORA_HOST=127.0.0.1` after the LAN test if you want the backend available only on the Mac. Use HTTPS for deployed environments.
+Follow the [Android and iOS development-build instructions](docs/AUTHENTICATION.md#android-and-ios-development-builds) to expose the restricted identity proxy on a trusted LAN, align the canonical issuer, and install the native app with the `fixora-ai` callback scheme. Physical device validation remains pending.
 
 ### Checks
 
@@ -157,12 +155,17 @@ uv run --directory backend --locked pytest
 uv run --directory backend --locked ruff check .
 uv run --directory backend --locked ruff format --check .
 npm test
+npm run test --workspace @fixora/web
+npm run test --workspace @fixora/mobile
 npm run lint --workspace @fixora/web
 npm run typecheck --workspace @fixora/web
 npm run build --workspace @fixora/web
 npm run typecheck --workspace @fixora/mobile
 npm run doctor --workspace @fixora/mobile
 npm run bundle:check --workspace @fixora/mobile
+scripts/test-database.sh
+npx playwright install chromium
+scripts/test-authentication.sh
 ```
 
-The [CI workflow](.github/workflows/application-checks.yml) uses the npm and uv lockfiles. Expo's bundle check exports JavaScript for Android and iOS. A native installation is tested separately with Expo Go or a simulator.
+The [CI workflow](.github/workflows/application-checks.yml) uses the npm and uv lockfiles and disposable PostgreSQL and Keycloak services. Expo's bundle check exports JavaScript for Android and iOS. A native development build is tested separately on each physical platform.
