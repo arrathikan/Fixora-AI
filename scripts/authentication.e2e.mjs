@@ -16,7 +16,8 @@ let stage = "start";
 let page;
 const browser = await chromium.launch({
   headless: true,
-  args: ["--use-fake-device-for-media-stream"],
+  channel: "chromium",
+  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
   executablePath: process.env.FIXORA_PLAYWRIGHT_EXECUTABLE || undefined,
 });
 

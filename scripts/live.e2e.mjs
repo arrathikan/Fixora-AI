@@ -26,6 +26,7 @@ export async function exerciseBrowserLive({ page, web, deviceId, apiRequest, tok
     const OriginalSocket = window.WebSocket;
     window.fixoraTestSockets = [];
     window.fixoraTestTracks = [];
+    window.fixoraTestMediaErrors = [];
     window.WebSocket = class extends OriginalSocket {
       constructor(url, protocols) {
         super(url, protocols);
@@ -41,6 +42,9 @@ export async function exerciseBrowserLive({ page, web, deviceId, apiRequest, tok
         return request(constraints).then(stream => {
           window.fixoraTestTracks.push(...stream.getTracks());
           return stream;
+        }).catch(error => {
+          window.fixoraTestMediaErrors.push(error instanceof DOMException ? error.name : "MediaRequestFailed");
+          throw error;
         });
       };
     }
@@ -54,10 +58,22 @@ export async function exerciseBrowserLive({ page, web, deviceId, apiRequest, tok
   await page.getByRole("button", { name: "Enable camera", exact: true }).click();
   await page.getByText("Permission denied", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10000 });
   await page.getByRole("button", { name: /enable camera|retry camera/i }).click();
-  await page.waitForFunction(() => {
-    const video = document.querySelector("video");
-    return video && video.videoWidth > 0 && video.readyState >= 2;
-  }, null, { timeout: 10000 });
+  try {
+    await page.getByRole("button", { name: "Disable camera", exact: true }).waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => {
+      const video = document.querySelector("video");
+      return video && video.videoWidth > 0 && video.readyState >= 2;
+    }, null, { timeout: 15000 });
+  } catch (error) {
+    const diagnostics = await page.evaluate(() => ({
+      cameraState: document.querySelector(".live-preview")?.getAttribute("data-camera"),
+      videoReadyState: document.querySelector("video")?.readyState,
+      videoWidth: document.querySelector("video")?.videoWidth,
+      tracks: window.fixoraTestTracks.map(track => ({ kind: track.kind, state: track.readyState, muted: track.muted })),
+      mediaErrors: window.fixoraTestMediaErrors,
+    }));
+    throw new Error(`Camera preview failed: ${JSON.stringify(diagnostics)}`, { cause: error });
+  }
   await page.getByRole("button", { name: "Enable microphone", exact: true }).click();
   const start = Date.now();
   await page.getByRole("button", { name: "Start Live Session", exact: true }).click();
