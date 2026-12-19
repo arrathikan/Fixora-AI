@@ -8,14 +8,28 @@ test_dir=$(mktemp -d)
 chmod 700 "$test_dir"
 backend_pid=
 web_pid=
+resource_pid=
 
-# Hold sockets together while selecting distinct local ports. Compose rejects any later collision.
+# Use checked ports below the common Docker/OS dynamic port range, so Compose's
+# dynamically allocated database and mail ports cannot consume a selected service port.
+# Hold sockets together while choosing distinct ports. Compose rejects any later collision.
 ports=$(python3 - <<'PY'
+import secrets
 import socket
-ports = [socket.socket() for _ in range(3)]
-for port in ports:
-    port.bind(("127.0.0.1", 0))
-print(" ".join(str(port.getsockname()[1]) for port in ports))
+ports = []
+for _ in range(200):
+    candidate = socket.socket()
+    try:
+        candidate.bind(("127.0.0.1", 15000 + secrets.randbelow(15000)))
+    except OSError:
+        candidate.close()
+        continue
+    ports.append(candidate)
+    if len(ports) == 3:
+        print(" ".join(str(port.getsockname()[1]) for port in ports))
+        break
+else:
+    raise SystemExit("Unable to allocate distinct local integration ports")
 PY
 )
 set -- "${1:-}" $ports
@@ -57,6 +71,7 @@ compose() {
 cleanup() {
     result=$?
     trap - EXIT
+    if [ -n "$resource_pid" ]; then kill "$resource_pid" 2>/dev/null || true; wait "$resource_pid" 2>/dev/null || true; fi
     if [ "$result" -ne 0 ] && [ -f "$test_dir/web.log" ]; then
         # These messages use fixed categories and contain no provider response or query data.
         awk '/^Web authentication (failed|rejected): / { print }' "$test_dir/web.log"
@@ -132,6 +147,22 @@ fi
 web_pid=$!
 curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$FIXORA_WEB_ORIGIN/" -o /dev/null
 
+if [ "${FIXORA_LIVE_QA_SOAK_SECONDS:-0}" -gt 0 ]; then
+    (
+        sample_wait=
+        trap 'if [ -n "$sample_wait" ]; then kill "$sample_wait" 2>/dev/null || true; fi; exit 0' TERM INT
+        while kill -0 "$backend_pid" 2>/dev/null && kill -0 "$web_pid" 2>/dev/null; do
+            echo "QA resource sample (RSS KiB, CPU %; backend followed by web):"
+            ps -p "$backend_pid,$web_pid" -o pid=,rss=,pcpu= || true
+            docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}, {{.CPUPerc}} CPU' "$FIXORA_KC_CONTAINER" "$FIXORA_POSTGRES_CONTAINER"
+            sleep 60 &
+            sample_wait=$!
+            wait "$sample_wait" || true
+            sample_wait=
+        done
+    ) &
+    resource_pid=$!
+fi
 node scripts/authentication.e2e.mjs
 python3 - "$test_dir/backend.log" <<'PY'
 import json

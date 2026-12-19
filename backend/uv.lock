@@ -220,7 +220,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.7,<3" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0,<2.1" },
-    { name = "uvicorn", specifier = ">=0.32,<1" },
+    { name = "uvicorn", specifier = ">=0.56,<1" },
     { name = "websockets", specifier = ">=15,<17" },
 ]
 

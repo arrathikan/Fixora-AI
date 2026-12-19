@@ -121,3 +121,27 @@ test("test tone playback mutes microphone, accepts only armed audio, and is clea
   assert.equal(controller.getSnapshot().camera, false);
   await turn(); assert.equal(test.ended, 1);
 });
+
+test("native pause and resume controls stop both sources until they are explicitly re-enabled", async () => {
+  const test = fixture();
+  const controller = test.controller;
+  controller.focus(); await controller.start(data); await turn();
+  await controller.pauseOrResume(); test.event("paused");
+  assert.ok(test.controls.includes("pause"));
+  assert.equal(controller.getSnapshot().camera, false);
+  assert.equal(controller.getSnapshot().microphone, false);
+  controller.sampleImage(new Uint8Array(40), 640, 480, Date.now());
+  test.capture(new Uint8Array(1280));
+  assert.equal(test.images.length + test.audioChunks.length, 0);
+  await controller.pauseOrResume(); test.event("active");
+  assert.ok(test.controls.includes("resume"));
+  assert.equal(controller.getSnapshot().microphone, false);
+  assert.equal(controller.getSnapshot().camera, false);
+  controller.setCamera(true); await controller.setMicrophone(true);
+  controller.sampleImage(new Uint8Array(40), 640, 480, Date.now());
+  test.capture(new Uint8Array(1280));
+  assert.equal(test.images.length, 1);
+  assert.equal(test.audioChunks.length, 1);
+  await controller.end();
+  assert.equal(controller.getSnapshot().session.status, "completed");
+});

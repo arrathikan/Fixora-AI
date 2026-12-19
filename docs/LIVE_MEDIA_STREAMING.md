@@ -170,7 +170,7 @@ The final Chromium fixture run received its first image and audio acknowledgemen
 
 The age measurement uses the difference between capture timestamps and server reception times, with the browser and gateway on the same host. Session duration includes pauses and controls, so throughput reflects the whole connection interval. These are fixture measurements on a single host. Concurrent-load testing, sustained physical-device performance and network round-trip latency measurements remain pending. At the end of the integration run, Docker reported Keycloak at 539.3 MiB and 0.44% CPU, and PostgreSQL at 71.02 MiB and 0.04% CPU. The separate database restart check reported PostgreSQL at 19.31 MiB and 0.05% CPU. These observations are point-in-time measurements. Backend process-level resource utilization was not measured.
 
-The clean npm installation succeeded. npm audit reported three moderate advisories involving Expo, `@expo/fingerprint` and `minimatch`. The Uvicorn WebSocket integration also emitted deprecation warnings for its legacy WebSocket implementation. These dependencies remain locked for the validated setup.
+The original Step 6 npm installation succeeded. npm audit reported three moderate advisories involving Expo, `@expo/fingerprint` and `minimatch`. Subsequent [Step 6 comprehensive verification](STEP_6_VERIFICATION.md) switches the Uvicorn transport to Sans-I/O, validates disconnect cleanup, and records a sustained streaming measurement.
 
 | Symptom | Check |
 | --- | --- |

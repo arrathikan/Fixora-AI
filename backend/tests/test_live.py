@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.live.adapter import DevelopmentMediaAdapter, TransportOnlyAdapter
-from app.live.gateway import MAX_AUDIO_QUEUE, MediaBuffer, QueuedPacket
+from app.live.gateway import IMAGE_BURST_FRAMES, MAX_AUDIO_QUEUE, MediaBuffer, QueuedPacket
 from app.live.protocol import (
     HEADER,
     MAX_MESSAGE_BYTES,
@@ -118,6 +118,16 @@ def test_control_budget_and_media_backpressure():
     assert buffer.put(image1) is None and buffer.put(image2) is image1
     assert buffer.size() == MAX_AUDIO_QUEUE + 1
     assert len(buffer.clear()) == MAX_AUDIO_QUEUE + 1 and buffer.size() == 0
+
+
+def test_image_budget_accepts_small_sampling_jitter_without_allowing_bursts():
+    budget = MediaBudget(IMAGE_BURST_FRAMES, 1)
+    start = budget.last
+    assert budget.charge(1, start)
+    assert not budget.charge(1, start + 0.1)
+    for second in range(1, 300):
+        jitter = -0.02 if second % 2 else 0.02
+        assert budget.charge(1, start + second + jitter)
 
 
 def test_lifecycle_rejects_invalid_state_and_consent():

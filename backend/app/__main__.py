@@ -28,9 +28,8 @@ def main() -> None:
         log_level=settings.log_level.lower(),
         log_config=log_config,
         access_log=False,
-        ws="websockets",
+        ws="websockets-sansio",
         ws_max_size=MAX_MESSAGE_BYTES,
-        ws_max_queue=8,
         ws_per_message_deflate=False,
     )
 
