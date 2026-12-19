@@ -84,6 +84,11 @@ test("connection prevents pre-authorization sends, bounds unacknowledged media, 
     assert.equal(connection.sendControl("microphone_enabled"), true);
     for (let i = 0; i < 8; i++) assert.equal(connection.sendAudio(new Uint8Array(640)), true);
     assert.equal(connection.sendAudio(new Uint8Array(640)), false);
+    const frame = new Uint8Array([255, 216, 255, 217]);
+    assert.equal(connection.sendImage(frame, 1, 1), true);
+    assert.equal(connection.sendImage(frame, 1, 1), false);
+    first.event({ type: "media_acknowledgement", media: "image", sequence: 0, dropped: true });
+    assert.equal(connection.sendImage(frame, 1, 1), true);
     first.event({ type: "media_acknowledgement", media: "audio", sequence: 1 });
     assert.equal(connection.sendAudio(new Uint8Array(640)), true);
     first.message(encodeMedia({ kind: 3, sequence: 0, captureAt: Date.now(), width: 0, height: 0, payload: new Uint8Array(640) }));
@@ -109,4 +114,23 @@ test("stopping during ticket creation prevents a late socket from opening", asyn
   connection.start(); connection.stop(); resolveTicket(ticket);
   await Promise.resolve(); await Promise.resolve();
   assert.equal(connections, 0);
+});
+
+test("failed ticket recovery stops after five retries and cancels future work", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const states = [];
+  let requests = 0;
+  const connection = new LiveConnection({ sessionId, socketUrl: "wss://example.com",
+    ticket: async () => { requests++; throw new Error("Fixture offline"); },
+    socketFactory: () => { throw new Error("Unauthorized connection attempt"); }, onState: state => states.push(state) });
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    connection.start(); await turn();
+    for (const delay of [750, 1250, 2250, 4250, 8250]) { t.mock.timers.tick(delay); await turn(); }
+    assert.equal(requests, 6);
+    assert.equal(states.at(-1), "failed");
+    assert.equal(connection.canSendMedia(), false);
+    t.mock.timers.tick(60_000); await turn();
+    assert.equal(requests, 6);
+  } finally { connection.stop(); t.mock.timers.reset(); }
 });

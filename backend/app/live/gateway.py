@@ -37,6 +37,7 @@ STATE_CHECK_INTERVAL = 1
 MAX_AUDIO_QUEUE = 8
 MAX_PROTOCOL_ERRORS = 5
 MAX_FRAME_AGE_MS = 3000
+IMAGE_BURST_FRAMES = 1.1
 
 
 class CloseSocket(Exception):
@@ -131,7 +132,9 @@ class LiveSocket:
         )
         self.send_lock = asyncio.Lock()
         self.audio_budget = MediaBudget(9600, 32000)
-        self.image_budget = MediaBudget(1, 1)
+        # Allow 100 ms of scheduling/network jitter while preserving the
+        # sustained one-frame-per-second rate and a single whole-frame burst.
+        self.image_budget = MediaBudget(IMAGE_BURST_FRAMES, 1)
         self.message_budget = MediaBudget(120, 80)
         self.last_sequences: dict[int, int] = {}
         self.audio_gap = False
@@ -319,6 +322,7 @@ class LiveSocket:
     async def run(self) -> None:
         await self.adapter.start()
         workers = (asyncio.create_task(self.worker()), asyncio.create_task(self.output_worker()))
+        receiving = None
         try:
             await self.synchronize()
             await self.status("session_ready")
@@ -333,10 +337,15 @@ class LiveSocket:
                     raise CloseSocket(4408)
                 if self.state.changed or monotonic() >= self.next_check:
                     await self.synchronize()
-                try:
-                    message = await asyncio.wait_for(self.socket.receive(), STATE_CHECK_INTERVAL)
-                except TimeoutError:
+                # A periodic state check must not cancel the transport's pending
+                # receive, including its close-handshake processing.
+                if receiving is None:
+                    receiving = asyncio.create_task(self.socket.receive())
+                done, _ = await asyncio.wait({receiving}, timeout=STATE_CHECK_INTERVAL)
+                if not done:
                     continue
+                message = receiving.result()
+                receiving = None
                 if message["type"] == "websocket.disconnect":
                     return
                 if self.state.changed:
@@ -354,6 +363,9 @@ class LiveSocket:
                 except ProtocolError as exc:
                     await self.error(str(exc))
         finally:
+            if receiving is not None:
+                receiving.cancel()
+                await asyncio.gather(receiving, return_exceptions=True)
             for worker in workers:
                 worker.cancel()
             await asyncio.gather(*workers, return_exceptions=True)

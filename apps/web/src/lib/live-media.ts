@@ -1,3 +1,5 @@
+import { AUDIO_SAMPLE_RATE, MAX_AUDIO_BYTES, MIN_AUDIO_BYTES } from "@fixora/shared/live";
+
 export type MediaState = "off" | "requesting" | "on" | "denied" | "unavailable";
 type CaptureOptions = {
   video: HTMLVideoElement;
@@ -226,13 +228,13 @@ export class PcmPlayback {
 
   enqueue(bytes: Uint8Array) {
     const context = this.context;
-    if (!context || context.state !== "running" || bytes.byteLength < 2 || bytes.byteLength % 2 !== 0 || bytes.byteLength > 3200) return;
+    if (!context || context.state !== "running" || bytes.byteLength < MIN_AUDIO_BYTES || bytes.byteLength % 2 !== 0 || bytes.byteLength > MAX_AUDIO_BYTES) return;
     const start = Math.max(context.currentTime + 0.02, this.nextAt);
     if (start - context.currentTime > 0.75) return;
     if (this.idle !== null) clearTimeout(this.idle);
     this.idle = null;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const buffer = context.createBuffer(1, bytes.byteLength / 2, 16000);
+    const buffer = context.createBuffer(1, bytes.byteLength / 2, AUDIO_SAMPLE_RATE);
     const data = buffer.getChannelData(0);
     for (let index = 0; index < data.length; index++) data[index] = view.getInt16(index * 2, true) / 32768;
     const source = context.createBufferSource();

@@ -98,7 +98,7 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
 
     runtime, _ = credentials
     key = SigningIdentity.create("live-test-key")
-    settings = Settings(_env_file=None, env="test", oidc_issuer=ISSUER)
+    settings = Settings(_env_file=None, env="test", oidc_issuer=ISSUER, live_ticket_seconds=5)
     app = create_app(
         settings, database_settings=runtime, jwks_transport=KeycloakKeys([key]).transport()
     )
@@ -106,6 +106,7 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
     other = {"Authorization": "Bearer " + key.token(sub="live-other")}
     native = {"Authorization": "Bearer " + key.token(sub="live-owner", azp="fixora-mobile")}
     listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
     listener.listen()
     host, port = listener.getsockname()
@@ -119,9 +120,8 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
             log_level="warning",
             access_log=False,
             lifespan="on",
-            ws="websockets",
+            ws="websockets-sansio",
             ws_max_size=MAX_MESSAGE_BYTES,
-            ws_max_queue=8,
             ws_per_message_deflate=False,
         )
     )
@@ -148,7 +148,9 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
                     await runner
                     pytest.fail("WebSocket fixture server failed to start")
                 await asyncio.sleep(0.01)
-        async with AsyncClient(base_url=f"http://{host}:{port}") as client:
+        async with AsyncClient(
+            base_url=f"http://{host}:{port}", headers={"Connection": "close"}
+        ) as client:
             devices = "/api/v1/devices"
             base = "/api/v1/live/sessions"
             response = await client.post(
@@ -192,6 +194,20 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
                 assert reply.status_code == 200
                 return reply.json()["data"]["ticket"]
 
+            async with connect(uri, origin=origin) as ws:
+                await send_control(ws, "heartbeat")
+                with pytest.raises(ConnectionClosed) as exc:
+                    await asyncio.wait_for(ws.recv(), 5)
+                assert exc.value.rcvd.code == 4401
+
+            expired = await ticket()
+            await asyncio.sleep(settings.live_ticket_seconds + 0.1)
+            async with connect(uri, origin=origin) as ws:
+                await send_control(ws, "authenticate", ticket=expired)
+                with pytest.raises(ConnectionClosed) as exc:
+                    await asyncio.wait_for(ws.recv(), 5)
+                assert exc.value.rcvd.code == 4403
+
             # A ticket cannot be used from an unapproved browser origin or on a different session.
             for target, source in (
                 (uri, "https://other.invalid"),
@@ -220,6 +236,16 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
                 await ws.send(packet(sequence=2))
                 ack = await receive_json(ws)
                 assert ack["media"] == "audio" and not ack["dropped"] and ack["discontinuity"]
+                await ws.send(packet(sequence=2))
+                assert (await receive_json(ws))["dropped"] is True
+                stale_audio = HEADER.pack(1, 1, 3, (time() - 31) * 1000, 0, 0) + bytes(640)
+                await ws.send(stale_audio)
+                assert (await receive_json(ws))["dropped"] is True
+                dropped = []
+                for sequence in range(4, 12):
+                    await ws.send(packet(sequence=sequence, payload=bytes(3200)))
+                    dropped.append((await receive_json(ws))["dropped"])
+                assert any(dropped) and not all(dropped), "Audio rate budget must bound bursts"
                 await send_control(ws, "camera_enabled")
                 await ws.send(packet(2, 0, PIXEL, 1, 1))
                 assert (await receive_json(ws))["dropped"] is False
@@ -238,7 +264,7 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
                     "status"
                 ] == "paused"
                 assert (await receive_json(ws))["status"] == "paused"
-                await ws.send(packet(sequence=3))
+                await ws.send(packet(sequence=12))
                 assert (await receive_json(ws))["dropped"] is True
                 await send_control(ws, "resume")
                 assert (await receive_json(ws))["status"] == "active"
@@ -253,6 +279,50 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
             async with connect(uri, origin=origin) as ws:
                 await send_control(ws, "authenticate", ticket=token)
                 assert (await receive_json(ws))["type"] == "session_ready"
+                await ws.send(bytes(MAX_MESSAGE_BYTES + 1))
+                with pytest.raises(ConnectionClosed) as exc:
+                    await asyncio.wait_for(ws.recv(), 5)
+                assert exc.value.rcvd.code == 1009
+            await wait_status(client, path, "disconnected")
+            token = await ticket()
+            async with connect(uri, origin=origin) as ws:
+                await send_control(ws, "authenticate", ticket=token)
+                assert (await receive_json(ws))["type"] == "session_ready"
+                # Shut down the serving process while an authenticated connection is open.
+                server.should_exit = True
+                with pytest.raises(ConnectionClosed):
+                    await asyncio.wait_for(ws.recv(), 5)
+                await asyncio.wait_for(runner, 10)
+
+            listener.close()
+            listener = socket.socket()
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((host, port))
+            listener.listen()
+            restarted_app = create_app(
+                settings, database_settings=runtime, jwks_transport=KeycloakKeys([key]).transport()
+            )
+            server = uvicorn.Server(
+                uvicorn.Config(
+                    restarted_app,
+                    host=host,
+                    port=port,
+                    log_config=None,
+                    access_log=False,
+                    ws="websockets-sansio",
+                    ws_max_size=MAX_MESSAGE_BYTES,
+                    ws_per_message_deflate=False,
+                )
+            )
+            runner = asyncio.create_task(server.serve(sockets=[listener]))
+            async with asyncio.timeout(5):
+                while not server.started:
+                    await asyncio.sleep(0.01)
+            await wait_status(client, path, "disconnected")
+            token = await ticket()
+            async with connect(uri, origin=origin) as ws:
+                await send_control(ws, "authenticate", ticket=token)
+                assert (await receive_json(ws))["status"] == "active"
                 terminal = (await client.post(path + "/end", headers=owner)).json()["data"]
                 assert terminal["status"] == "completed" and terminal["ended_at"]
                 assert (await receive_json(ws))["type"] == "session_end"
@@ -279,6 +349,55 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
             assert (
                 stale["status"] == "expired" and stale["termination_reason"] == "connection_timeout"
             )
+
+            expiring = {
+                "Authorization": "Bearer " + key.token(sub="live-owner", exp=int(time()) + 3)
+            }
+            short_session = (await client.post(base, headers=expiring, json=data)).json()["data"][
+                "id"
+            ]
+            short_path = f"{base}/{short_session}"
+            short_ticket = (
+                await client.post(short_path + "/connection-ticket", headers=expiring)
+            ).json()["data"]["ticket"]
+            async with connect(uri.replace(session_id, short_session), origin=origin) as ws:
+                await send_control(ws, "authenticate", ticket=short_ticket)
+                assert (await receive_json(ws))["status"] == "active"
+                with pytest.raises(ConnectionClosed) as exc:
+                    await asyncio.wait_for(ws.recv(), 6)
+                assert exc.value.rcvd.code == 4401
+            await wait_status(client, short_path, "disconnected")
+            assert (await client.post(short_path + "/end", headers=owner)).status_code == 200
+
+            disable_session = (await client.post(base, headers=owner, json=data)).json()["data"][
+                "id"
+            ]
+            disable_path = f"{base}/{disable_session}"
+            disable_ticket = (
+                await client.post(disable_path + "/connection-ticket", headers=owner)
+            ).json()["data"]["ticket"]
+            async with connect(uri.replace(session_id, disable_session), origin=origin) as ws:
+                await send_control(ws, "authenticate", ticket=disable_ticket)
+                assert (await receive_json(ws))["status"] == "active"
+                async with database.sessions() as db_session, db_session.begin():
+                    await db_session.execute(
+                        text(
+                            "UPDATE fixora.user_profiles SET account_status = 'disabled' "
+                            "WHERE identity_subject = 'live-owner'"
+                        )
+                    )
+                assert (await receive_json(ws))["status"] == "failed"
+            assert (await client.get(disable_path, headers=owner)).status_code == 403
+            async with database.sessions() as db_session, db_session.begin():
+                await db_session.execute(
+                    text(
+                        "UPDATE fixora.user_profiles SET account_status = 'active' "
+                        "WHERE identity_subject = 'live-owner'"
+                    )
+                )
+            disabled = (await client.get(disable_path, headers=owner)).json()["data"]
+            assert disabled["termination_reason"] == "account_disabled"
+
             assert (await client.delete(f"{devices}/{device_id}", headers=owner)).status_code == 204
             assert (await client.get(path, headers=owner)).status_code == 404
     finally:

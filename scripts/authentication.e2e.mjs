@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { exerciseBrowserLive, exerciseNativeProtocol } from "./live.e2e.mjs";
 
 const web = process.env.FIXORA_WEB_ORIGIN;
@@ -272,7 +272,38 @@ try {
   console.log("Device registration, web editing, owner-reported history, persistence, CSRF and idempotency passed.");
 
   stage = "browser live camera and microphone transport with synthetic media";
-  await exerciseBrowserLive({ page, web, deviceId, apiRequest, token: initialNativeTokens.access_token });
+  let liveTokens = initialNativeTokens;
+  await exerciseBrowserLive({ page, web, deviceId, apiRequest, getToken: async () => {
+    if (claims(liveTokens.access_token).exp > Math.floor(Date.now() / 1000) + 15) return liveTokens.access_token;
+    const refresh = await tokenRequest({ grant_type: "refresh_token", client_id: "fixora-mobile", refresh_token: liveTokens.refresh_token });
+    assert.equal(refresh.status, 200);
+    liveTokens = await refresh.json();
+    return liveTokens.access_token;
+  } });
+
+  if (process.env.FIXORA_QA_WEBKIT === "true") {
+    stage = "WebKit authenticated live preparation";
+    const alternate = await webkit.launch({ headless: true });
+    try {
+      const alternatePage = await alternate.newPage();
+      const errors = [];
+      alternatePage.on("pageerror", error => errors.push(error.name));
+      await startWebFlow(alternatePage, "Sign in");
+      await loginForm(alternatePage, password);
+      await webLocation(alternatePage, "/dashboard");
+      await alternatePage.goto(`${web}/live-repair?device=${deviceId}`);
+      await alternatePage.getByRole("heading", { name: "Fixora Live", exact: true }).waitFor();
+      assert.equal(await alternatePage.locator("#live-device").inputValue(), deviceId);
+      assert.equal(await alternatePage.getByRole("button", { name: "Start Live Session", exact: true }).isEnabled(), false);
+      assert.equal(await alternatePage.evaluate(() => Boolean(document.querySelector("video")?.srcObject)), false);
+      const capability = await alternatePage.evaluate(() => ({ secureContext: isSecureContext,
+        cameraApi: typeof navigator.mediaDevices?.getUserMedia === "function", audioWorklet: typeof AudioWorkletNode !== "undefined" }));
+      await alternatePage.getByRole("checkbox", { name: "Allow camera streaming", exact: true }).check();
+      assert.equal(await alternatePage.getByRole("button", { name: "Start Live Session", exact: true }).isEnabled(), true);
+      assert.deepEqual(errors, []);
+      console.log("WebKit authenticated navigation, owned device selection, consent gating and initial media-off state passed:", capability);
+    } finally { await alternate.close(); }
+  }
 
   stage = "web logout and renewed route protection";
   await page.getByRole("button", { name: "Sign out", exact: true }).click();

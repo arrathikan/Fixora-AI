@@ -134,6 +134,8 @@ test("test audio decodes PCM into a bounded playback queue and stops every queue
   const playback = new PcmPlayback(status => statuses.push(status));
   try {
     assert.equal(await playback.prepare(), true);
+    for (const length of [2, 639, 641, 3202]) playback.enqueue(new Uint8Array(length));
+    assert.equal(sources.length, 0, "Unsupported PCM chunks must never create a playback source");
     const bytes = new Uint8Array(640);
     new DataView(bytes.buffer).setInt16(0, -16384, true);
     for (let index = 0; index < 200; index++) playback.enqueue(bytes);

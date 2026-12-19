@@ -90,6 +90,7 @@ The [20-stage roadmap](docs/ROADMAP.md) next adds multimodal provider integratio
 - [Authentication and authorization](docs/AUTHENTICATION.md)
 - [Device registration and digital passport](docs/DEVICE_PASSPORT.md)
 - [Live media streaming](docs/LIVE_MEDIA_STREAMING.md)
+- [Step 6 comprehensive verification](docs/STEP_6_VERIFICATION.md)
 - [Media protocol](docs/MEDIA_PROTOCOL.md)
 - [API reference](docs/API.md)
 - [Database infrastructure](docs/DATABASE.md)
