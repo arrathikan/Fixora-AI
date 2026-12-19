@@ -22,6 +22,7 @@ export default function HomeScreen() {
       </View>
       <View style={styles.links}>
         <SectionTitle>Device workspace</SectionTitle>
+        <NavCard href={auth.canAccessWorkspace ? "/live-repair" : "/login"} title="Fixora Live" summary="Start secure camera and microphone communication for a registered device." icon="live" />
         <NavCard href={auth.canAccessWorkspace ? "/my-devices" : "/login"} title="My Devices" summary={features["my-devices"].summary} icon="devices" />
         <NavCard href={auth.canAccessWorkspace ? "/repair-history" : "/login"} title="Repair History" summary={features["repair-history"].summary} icon="history" />
         <NavCard href="/about" title="About Fixora AI" summary="Development status and repair scope" icon="about" />

@@ -83,6 +83,211 @@ def migration_database(migration):
 
 
 @pytest.mark.anyio
+async def test_live_media_websocket_lifecycle(credentials, migrated, database):
+    import json
+    import socket
+    from uuid import uuid4
+
+    import uvicorn
+    from websockets.asyncio.client import connect
+    from websockets.exceptions import ConnectionClosed
+
+    from app.live.protocol import HEADER, MAX_MESSAGE_BYTES
+    from tests.oidc_helpers import ISSUER, KeycloakKeys, SigningIdentity
+    from tests.test_live import PIXEL, packet
+
+    runtime, _ = credentials
+    key = SigningIdentity.create("live-test-key")
+    settings = Settings(_env_file=None, env="test", oidc_issuer=ISSUER)
+    app = create_app(
+        settings, database_settings=runtime, jwks_transport=KeycloakKeys([key]).transport()
+    )
+    owner = {"Authorization": "Bearer " + key.token(sub="live-owner")}
+    other = {"Authorization": "Bearer " + key.token(sub="live-other")}
+    native = {"Authorization": "Bearer " + key.token(sub="live-owner", azp="fixora-mobile")}
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    host, port = listener.getsockname()
+    origin = settings.cors_origins[0]
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=host,
+            port=port,
+            log_config=None,
+            log_level="warning",
+            access_log=False,
+            lifespan="on",
+            ws="websockets",
+            ws_max_size=MAX_MESSAGE_BYTES,
+            ws_max_queue=8,
+            ws_per_message_deflate=False,
+        )
+    )
+    runner = asyncio.create_task(server.serve(sockets=[listener]))
+
+    async def receive_json(ws):
+        return json.loads(await asyncio.wait_for(ws.recv(), 5))
+
+    async def send_control(ws, kind, **fields):
+        await ws.send(json.dumps({"v": 1, "type": kind, **fields}))
+
+    async def wait_status(client, path, expected):
+        async with asyncio.timeout(5):
+            while True:
+                reply = await client.get(path, headers=owner)
+                if reply.json()["data"]["status"] == expected:
+                    return reply.json()["data"]
+                await asyncio.sleep(0.05)
+
+    try:
+        async with asyncio.timeout(5):
+            while not server.started:
+                if runner.done():
+                    await runner
+                    pytest.fail("WebSocket fixture server failed to start")
+                await asyncio.sleep(0.01)
+        async with AsyncClient(base_url=f"http://{host}:{port}") as client:
+            devices = "/api/v1/devices"
+            base = "/api/v1/live/sessions"
+            response = await client.post(
+                devices,
+                headers=owner,
+                json={
+                    "category": "monitor",
+                    "manufacturer": "Synthetic",
+                    "model": "Live fixture",
+                },
+            )
+            assert response.status_code == 201
+            device_id = response.json()["data"]["id"]
+            data = {
+                "device_id": device_id,
+                "client_platform": "web",
+                "camera_consent": True,
+                "microphone_consent": True,
+            }
+            assert (await client.post(base, headers=other, json=data)).status_code == 404
+            assert (
+                await client.post(
+                    base,
+                    headers=owner,
+                    json={**data, "camera_consent": False, "microphone_consent": False},
+                )
+            ).status_code == 422
+            assert (await client.post(base, headers=native, json=data)).status_code == 403
+            created = await client.post(base, headers=owner, json=data)
+            assert created.status_code == 201 and created.json()["data"]["status"] == "created"
+            session_id = created.json()["data"]["id"]
+            path = f"{base}/{session_id}"
+            ticket_path = f"{path}/connection-ticket"
+            uri = f"ws://{host}:{port}/api/v1/live/ws/{session_id}"
+            assert (await client.post(base, headers=owner, json=data)).status_code == 409
+            assert (await client.get(path, headers=other)).status_code == 404
+            assert (await client.post(ticket_path, headers=other)).status_code == 404
+
+            async def ticket():
+                reply = await client.post(ticket_path, headers=owner)
+                assert reply.status_code == 200
+                return reply.json()["data"]["ticket"]
+
+            # A ticket cannot be used from an unapproved browser origin or on a different session.
+            for target, source in (
+                (uri, "https://other.invalid"),
+                (uri.replace(session_id, str(uuid4())), origin),
+            ):
+                token = await ticket()
+                async with connect(target, origin=source) as ws:
+                    await send_control(ws, "authenticate", ticket=token)
+                    with pytest.raises(ConnectionClosed) as exc:
+                        await asyncio.wait_for(ws.recv(), 5)
+                    assert exc.value.rcvd.code == 4403
+
+            token = await ticket()
+            async with connect(uri, origin=origin) as ws:
+                await send_control(ws, "authenticate", ticket=token)
+                assert await receive_json(ws) == {
+                    "v": 1,
+                    "type": "session_ready",
+                    "session_id": session_id,
+                    "status": "active",
+                }
+                # Media remains gated until explicit enable controls.
+                await ws.send(packet(sequence=0))
+                assert (await receive_json(ws))["dropped"] is True
+                await send_control(ws, "microphone_enabled")
+                await ws.send(packet(sequence=2))
+                ack = await receive_json(ws)
+                assert ack["media"] == "audio" and not ack["dropped"] and ack["discontinuity"]
+                await send_control(ws, "camera_enabled")
+                await ws.send(packet(2, 0, PIXEL, 1, 1))
+                assert (await receive_json(ws))["dropped"] is False
+                await ws.send(packet(2, 1, PIXEL, 1, 1))
+                assert (await receive_json(ws))["dropped"] is True
+                await ws.send(packet(payload=bytes(3)))
+                assert (await receive_json(ws))["code"] == "invalid_audio_format"
+                await send_control(ws, "heartbeat")
+                assert (await receive_json(ws))["type"] == "heartbeat"
+                await send_control(ws, "test_audio")
+                for sequence in range(10):
+                    response = await asyncio.wait_for(ws.recv(), 5)
+                    assert HEADER.unpack_from(response)[:3] == (1, 3, sequence)
+                    assert len(response) == HEADER.size + 640
+                assert (await client.post(path + "/pause", headers=owner)).json()["data"][
+                    "status"
+                ] == "paused"
+                assert (await receive_json(ws))["status"] == "paused"
+                await ws.send(packet(sequence=3))
+                assert (await receive_json(ws))["dropped"] is True
+                await send_control(ws, "resume")
+                assert (await receive_json(ws))["status"] == "active"
+
+            await wait_status(client, path, "disconnected")
+            async with connect(uri, origin=origin) as ws:
+                await send_control(ws, "authenticate", ticket=token)
+                with pytest.raises(ConnectionClosed) as exc:
+                    await asyncio.wait_for(ws.recv(), 5)
+                assert exc.value.rcvd.code == 4403
+            token = await ticket()
+            async with connect(uri, origin=origin) as ws:
+                await send_control(ws, "authenticate", ticket=token)
+                assert (await receive_json(ws))["type"] == "session_ready"
+                terminal = (await client.post(path + "/end", headers=owner)).json()["data"]
+                assert terminal["status"] == "completed" and terminal["ended_at"]
+                assert (await receive_json(ws))["type"] == "session_end"
+            repeat = (await client.post(path + "/end", headers=owner)).json()["data"]
+            assert repeat["ended_at"] == terminal["ended_at"]
+            assert (await client.post(ticket_path, headers=owner)).status_code == 409
+            history = (
+                await client.get(base, headers=owner, params={"device_id": device_id})
+            ).json()["data"]
+            assert history["total"] == 1 and history["items"][0]["id"] == session_id
+
+            # Stale sessions expire from persisted timestamps without sleeping for real-time limits.
+            next_session = (await client.post(base, headers=owner, json=data)).json()["data"]["id"]
+            async with database.sessions() as session, session.begin():
+                await session.execute(
+                    text(
+                        "UPDATE fixora.live_repair_sessions "
+                        "SET last_seen_at = now() - interval '5 minutes' "
+                        "WHERE id = CAST(:id AS uuid)"
+                    ),
+                    {"id": next_session},
+                )
+            stale = (await client.get(f"{base}/{next_session}", headers=owner)).json()["data"]
+            assert (
+                stale["status"] == "expired" and stale["termination_reason"] == "connection_timeout"
+            )
+            assert (await client.delete(f"{devices}/{device_id}", headers=owner)).status_code == 204
+            assert (await client.get(path, headers=owner)).status_code == 404
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(runner, 10)
+        listener.close()
+
+
+@pytest.mark.anyio
 async def test_owner_device_passport_crud_and_isolation(credentials, migrated, database):
     from uuid import uuid4
 
@@ -257,8 +462,10 @@ def test_migration_upgrade_downgrade_and_reupgrade(credentials, migrated):
         finally:
             await database.close()
 
-    asyncio.run(check_state("0003", True))
+    asyncio.run(check_state("0004", True))
     try:
+        command.downgrade(migrated, "0003")
+        asyncio.run(check_state("0003", True))
         command.downgrade(migrated, "0002")
         asyncio.run(check_state("0002", True))
         command.downgrade(migrated, "0001")
@@ -267,7 +474,7 @@ def test_migration_upgrade_downgrade_and_reupgrade(credentials, migrated):
         asyncio.run(check_state(None, False))
     finally:
         command.upgrade(migrated, "head")
-    asyncio.run(check_state("0003", True))
+    asyncio.run(check_state("0004", True))
 
 
 @pytest.mark.anyio

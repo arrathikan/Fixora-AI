@@ -10,6 +10,8 @@ The categories are `monitor`, `printer`, `computer`, `phone`, `tablet`, `applian
 
 Passport history entries are explicitly marked `owner_reported`. A repair note is a record of what the owner reports happened. Automated diagnosis, live repair activity, verified outcomes and procedure citations are planned for later stages. No session summary or certification is fabricated from a manual entry.
 
+Step 6 also shows associated live transport sessions, retrieved through the owner-scoped session collection with a device filter. These entries display connection and termination metadata independently of owner-reported history. They are not verified repair outcomes. Deleting a device cascades to its transport-session metadata. [Live media streaming](LIVE_MEDIA_STREAMING.md)
+
 ## Architecture and ownership
 
 ```mermaid

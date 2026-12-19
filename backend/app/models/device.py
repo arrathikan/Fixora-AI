@@ -65,6 +65,7 @@ class Device(Base):
             "(client_request_id IS NULL) = (request_fingerprint IS NULL)", name="request_pair"
         ),
         UniqueConstraint("owner_id", "client_request_id"),
+        UniqueConstraint("id", "owner_id", name="uq_devices_id_owner"),
         Index("ix_devices_owner_created", "owner_id", "created_at", "id"),
     )
 

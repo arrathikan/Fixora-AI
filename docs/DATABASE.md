@@ -1,6 +1,6 @@
 # Database infrastructure
 
-Step 3 provides PostgreSQL 17, extension bootstrap, async FastAPI sessions, Alembic, and an isolated integration suite. Step 4 adds application user profiles and a separate Keycloak identity database on the same PostgreSQL server. Future data includes device passports, repair sessions, diagnostic metadata, evidence references, vector search, technician locations, maintenance signals and verified repair outcomes.
+Step 3 provides PostgreSQL 17, extension bootstrap, async FastAPI sessions, Alembic, and an isolated integration suite. Step 4 adds application profiles and a separate Keycloak identity database. Steps 5 and 6 add private device passports and live transport session metadata. Future data includes diagnostic metadata, evidence references, vector search, technician locations, maintenance signals and verified repair outcomes.
 
 ## Image and local resources
 
@@ -73,12 +73,14 @@ Revision `0002` creates `fixora.user_profiles`. A UUID primary key and unique `(
 
 Revision `0003` adds `fixora.devices`, `fixora.passport_records` and `fixora.device_model_registry`. Device ownership references the application profile. Foreign keys cascade device and passport-record deletion. The registry is empty initially and grants the runtime role read access only. Unique scoped request IDs and request fingerprints support safe creation retries. See [device registration and passport](DEVICE_PASSPORT.md).
 
+Revision `0004` adds `fixora.live_repair_sessions` and the matching unique owned-device key for a composite foreign key. A partial unique index permits one nonterminal session per owner. The model stores status, consent flags, timestamps, connection identifier and terminal reason. Device deletion cascades to its live session metadata. Raw audio, images and recordings are excluded. See [live session lifecycle](LIVE_MEDIA_STREAMING.md#session-lifecycle).
+
 ```sh
 uv run --directory backend --locked alembic history --verbose
 uv run --directory backend --locked alembic upgrade head --sql
 uv run --directory backend --locked alembic upgrade head
 uv run --directory backend --locked alembic current
-uv run --directory backend --locked alembic revision --autogenerate --rev-id 0004 -m "describe schema change"
+uv run --directory backend --locked alembic revision --autogenerate --rev-id 0005 -m "describe schema change"
 ```
 
 Use increasing four-digit revision IDs. Import model modules in Alembic's environment as those models are added so they register against the shared declarative metadata. Review generated upgrades and downgrades before applying them. To exercise a rollback on a disposable database, use `alembic downgrade -1` followed by `alembic upgrade head` with its migration settings. [Alembic asyncio setup](https://alembic.sqlalchemy.org/en/latest/cookbook.html#using-asyncio-with-alembic)

@@ -11,6 +11,7 @@ from app.db.config import MigrationSettings
 from app.models.device import Device as Device
 from app.models.device import DeviceModel as DeviceModel
 from app.models.device import PassportRecord as PassportRecord
+from app.models.live import LiveRepairSession as LiveRepairSession
 from app.models.user import UserProfile as UserProfile
 
 config = context.config

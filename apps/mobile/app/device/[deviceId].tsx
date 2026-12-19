@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { useAuth } from "../../components/auth-provider";
+import { LiveHistory } from "../../components/live-history";
 import { DeviceEditor, RecordEditor, errorMessage } from "../../components/passport-forms";
 import { ActionButton, Body, Panel, Screen, ScreenHeading, SectionTitle, StatusBadge } from "../../components/ui";
 
@@ -43,6 +44,8 @@ export default function DevicePassportScreen() {
     <ScreenHeading title={deviceTitle(device)} description="Digital device passport" />
     {error && <StatusBadge label={error} tone="danger" />}{message && <StatusBadge label={message} tone="success" />}
     <Panel><SectionTitle>Device details</SectionTitle><Body>{device.manufacturer} {device.model}{device.variant ? ` · ${device.variant}` : ""}</Body><Body>{categoryLabels[device.category]}{device.purchase_date ? ` · Purchased ${device.purchase_date}` : ""}</Body><StatusBadge label={matchLabels[device.model_match]} tone="neutral" /><Body>Live guidance unavailable</Body></Panel>
+    <ActionButton primary title="Start live session" onPress={() => router.push({ pathname: "/live-repair", params: { device: device.id } })} />
+    <LiveHistory deviceId={device.id} label={deviceTitle(device)} />
     <SectionTitle>Passport history</SectionTitle>
     {records.length === 0 && <Panel><Body>No passport records yet.</Body></Panel>}
     {records.map(record => <Panel key={record.id}><SectionTitle>{record.title}</SectionTitle><Body>{record.occurred_on} · {recordLabels[record.kind]} · Owner reported</Body>{record.notes && <Body>{record.notes}</Body>}<ActionButton title="Delete record" disabled={busy} onPress={() => confirm(record.title, record.id)} /></Panel>)}

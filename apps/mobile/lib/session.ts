@@ -5,6 +5,7 @@ import {
 } from "./auth-contracts.ts";
 import type { CredentialStore } from "./auth-storage.ts";
 import type { PassportRequest } from "./passport-api.ts";
+import type { LiveRequest } from "./live-api.ts";
 
 type SessionSnapshot =
   | { phase: "loading" | "signed-out"; busy: "login" | "logout" | null; message: string | null }
@@ -17,6 +18,7 @@ export type AuthTransport = {
   updateProfile(accessToken: string, patch: ProfilePatch): Promise<UserProfile>;
   endSession(session: Session): Promise<void>;
   passportRequest?(accessToken: string, path: string, options?: PassportRequest): Promise<unknown>;
+  liveRequest?(accessToken: string, path: string, options?: LiveRequest): Promise<unknown>;
 };
 
 const freshnessBuffer = 30_000;
@@ -210,20 +212,19 @@ export class MobileSession {
     }
   }
 
-  async requestPassport(path: string, options?: PassportRequest) {
-    if (!this.transport.passportRequest) throw new AuthError("The device service is unavailable.");
+  private async authorizedRequest(request: (accessToken: string) => Promise<unknown>) {
     const generation = this.generation;
     let session = await this.freshSession();
     this.assertCurrent(generation);
     try {
       let result: unknown;
       try {
-        result = await this.transport.passportRequest(session.accessToken, path, options);
+        result = await request(session.accessToken);
       } catch (error) {
         if (!(error instanceof AuthError) || error.status !== 401) throw error;
         session = await this.freshSession(true);
         this.assertCurrent(generation);
-        result = await this.transport.passportRequest(session.accessToken, path, options);
+        result = await request(session.accessToken);
       }
       this.assertCurrent(generation);
       return result;
@@ -231,6 +232,16 @@ export class MobileSession {
       if (sessionWasRejected(error)) await this.clear(generation, safeError(error, "Access to this account was denied."));
       throw error;
     }
+  }
+
+  async requestPassport(path: string, options?: PassportRequest) {
+    if (!this.transport.passportRequest) throw new AuthError("The device service is unavailable.");
+    return this.authorizedRequest(token => this.transport.passportRequest!(token, path, options));
+  }
+
+  async requestLive(path: string, options?: LiveRequest) {
+    if (!this.transport.liveRequest) throw new AuthError("The live service is unavailable.");
+    return this.authorizedRequest(token => this.transport.liveRequest!(token, path, options));
   }
 
   async updateProfile(patch: ProfilePatch) {

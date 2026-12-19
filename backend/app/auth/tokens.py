@@ -43,6 +43,8 @@ class Identity:
     display_name: str
     issued_at: int
     roles: tuple[Role, ...]
+    expires_at: int
+    client_id: str
 
 
 class SigningKeys:
@@ -227,4 +229,6 @@ class TokenVerifier:
             display_name=display_name or "Fixora user",
             issued_at=claims["iat"],
             roles=roles,
+            expires_at=claims["exp"],
+            client_id=claims["azp"],
         )

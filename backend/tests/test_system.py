@@ -70,6 +70,12 @@ async def test_openapi_lists_endpoints(client):
         "/api/v1/devices/{device_id}/passport",
         "/api/v1/devices/{device_id}/passport/records",
         "/api/v1/devices/{device_id}/passport/records/{record_id}",
+        "/api/v1/live/sessions",
+        "/api/v1/live/sessions/{session_id}",
+        "/api/v1/live/sessions/{session_id}/connection-ticket",
+        "/api/v1/live/sessions/{session_id}/pause",
+        "/api/v1/live/sessions/{session_id}/resume",
+        "/api/v1/live/sessions/{session_id}/end",
     }
 
 

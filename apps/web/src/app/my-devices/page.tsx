@@ -25,7 +25,7 @@ export default async function DevicesPage({ searchParams }: { searchParams: Prom
             {response.data.items.map(device => <li className="panel passport-panel" key={device.id}>
               <h3>{deviceTitle(device)}</h3><p>{device.manufacturer} {device.model}{device.variant ? ` · ${device.variant}` : ""}</p>
               <p className="muted">{categoryLabels[device.category]}</p><MatchStatus device={device} />
-              <Link className="button button-outline" href={`/my-devices/${device.id}`} aria-label={`View passport for ${deviceTitle(device)}`}>View passport</Link>
+              <div className="auth-actions"><Link className="button button-outline" href={`/my-devices/${device.id}`} aria-label={`View passport for ${deviceTitle(device)}`}>View passport</Link><Link className="button button-primary" href={`/live-repair?device=${device.id}`} aria-label={`Start live session for ${deviceTitle(device)}`}>Start live session</Link></div>
             </li>)}
           </ul>}
           <Pagination path="/my-devices" {...response.data} />
