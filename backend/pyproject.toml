@@ -12,6 +12,7 @@ dependencies = [
   "pydantic>=2.10,<3",
   "pydantic-settings>=2.7,<3",
   "uvicorn>=0.32,<1",
+  "websockets>=15,<17",
 ]
 
 [dependency-groups]

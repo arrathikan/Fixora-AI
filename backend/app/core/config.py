@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     oidc_jwks_refresh_interval_seconds: int = Field(default=5, ge=1, le=60)
     auth_rate_limit_per_minute: int = Field(default=120, ge=1, le=100_000)
     auth_ip_rate_limit_per_minute: int = Field(default=600, ge=1, le=100_000)
+    live_session_max_seconds: int = Field(default=1800, ge=10, le=7200)
+    live_ticket_seconds: int = Field(default=30, ge=5, le=60)
+    live_heartbeat_timeout_seconds: int = Field(default=30, ge=5, le=120)
+    live_reconnect_timeout_seconds: int = Field(default=120, ge=10, le=600)
+    live_max_connections: int = Field(default=32, ge=1, le=256)
 
     @field_validator("oidc_issuer", "oidc_jwks_url")
     @classmethod

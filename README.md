@@ -12,7 +12,7 @@ The project aims to make low-risk troubleshooting easier for device owners, give
 
 | Module | Intended capability | Delivery |
 | --- | --- | --- |
-| Fixora Live | Real-time camera and two-way voice guidance | Planned MVP |
+| Fixora Live | Real-time camera and two-way voice guidance | Step 6 media transport and test audio. AI guidance planned |
 | Fixora Vision | Component highlighting and visual explanations | Planned MVP for 2D overlays. AR later |
 | Fixora Diagnose | Multimodal symptom triage and fault diagnosis | Planned MVP for supported workflow selection. Broader diagnosis later |
 | Fixora Verify | Evidence-based repair step verification | Planned MVP for observable steps |
@@ -20,7 +20,7 @@ The project aims to make low-risk troubleshooting easier for device owners, give
 | Fixora Twin | Interactive 3D device representation | Planned later |
 | Fixora Simulate | Virtual repair practice | Planned later |
 | Fixora Graph | Knowledge graph and evidence-based root cause analysis | Experimental research planned |
-| Fixora Passport | Device history, session summaries and maintenance records | Device registration and owner-reported history implemented in Step 5. Guided session summaries planned |
+| Fixora Passport | Device history, session summaries and maintenance records | Device registration, owner-reported history and live session metadata. Guided repair summaries planned |
 | Fixora Protect | IoT monitoring and predictive maintenance | Planned later. Predictive models are experimental |
 | Fixora Connect | Technician directory and marketplace | Planned later. MVP provides referral guidance |
 | Fixora Parts | Compatible spare parts recommendations | Planned later |
@@ -80,15 +80,18 @@ CONTRIBUTING.md  README.md  SECURITY.md
 
 ## Roadmap and current status
 
-**Step 5 adds device registration and the digital device passport.** Authenticated owners can register, view, edit and delete devices and maintain a private record of observations, maintenance and repairs. Keycloak, PostgreSQL and the web and Expo authentication foundation remain in use. Physical Android and iOS authentication and passport testing are pending.
+**Step 6 adds Fixora Live media transport.** Authenticated owners can select registered devices and use consented camera and microphone streams, session controls, test audio and stored session metadata. Step 5 device passports and the underlying authentication and database infrastructure remain in use. Physical Android and iOS validation is pending.
 
-The [20-stage roadmap](docs/ROADMAP.md) next adds live media, followed by manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
+The [20-stage roadmap](docs/ROADMAP.md) next adds multimodal provider integration, followed by manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
 
 - [Project vision](docs/PROJECT_VISION.md)
 - [Software requirements specification](docs/SRS.md)
 - [MVP scope and release criteria](docs/MVP_SCOPE.md)
 - [Authentication and authorization](docs/AUTHENTICATION.md)
 - [Device registration and digital passport](docs/DEVICE_PASSPORT.md)
+- [Live media streaming](docs/LIVE_MEDIA_STREAMING.md)
+- [Media protocol](docs/MEDIA_PROTOCOL.md)
+- [API reference](docs/API.md)
 - [Database infrastructure](docs/DATABASE.md)
 - [Safety and privacy policy](docs/SAFETY_AND_PRIVACY.md)
 - [AI evaluation plan](docs/AI_EVALUATION.md)
@@ -140,6 +143,7 @@ Open [Fixora web](http://localhost:3000) and register or sign in. Verification a
 | Backend and web server | `FIXORA_OIDC_ISSUER` | Canonical Keycloak issuer |
 | Web server | `FIXORA_WEB_ORIGIN`, `FIXORA_WEB_CLIENT_SECRET`, `FIXORA_API_BASE_URL` | OIDC callback origin, server-only client credential, and backend URL |
 | Web | `NEXT_PUBLIC_API_BASE_URL` | HTTP(S) backend origin without a path |
+| Web server | `FIXORA_WEB_LIVE_API_ORIGIN`, `FIXORA_WEB_LIVE_SAMPLE_INTERVAL_MS` | Browser-reachable media origin and JPEG sampling interval (1000–10000 ms) |
 | Mobile | `EXPO_PUBLIC_API_BASE_URL` | HTTP(S) backend origin reachable from the emulator or device |
 | Mobile | `EXPO_PUBLIC_OIDC_ISSUER` | Canonical Keycloak issuer reachable from the device |
 

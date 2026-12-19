@@ -11,13 +11,26 @@
     "userInterfaceStyle": "automatic",
     "plugins": [
       "expo-router",
-      "expo-secure-store"
+      "expo-secure-store",
+      ["react-native-audio-api", {
+        "iosBackgroundMode": false,
+        "androidForegroundService": false,
+        "androidPermissions": ["android.permission.RECORD_AUDIO"],
+        "iosMicrophonePermission": "Allow Fixora AI to send microphone samples during a live session you start."
+      }]
     ],
     "ios": {
-      "bundleIdentifier": "com.fixora.app"
+      "bundleIdentifier": "com.fixora.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Allow Fixora AI to preview and sample your device camera during a live session you start.",
+        "NSLocalNetworkUsageDescription": "Connect to your local Fixora AI development server.",
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
+      }
     },
     "android": {
-      "package": "com.fixora.app"
+      "package": "com.fixora.app",
+      "permissions": ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"],
+      "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"]
     }
   }
 }

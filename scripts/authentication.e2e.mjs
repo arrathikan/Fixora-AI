@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chromium } from "playwright";
+import { exerciseBrowserLive, exerciseNativeProtocol } from "./live.e2e.mjs";
 
 const web = process.env.FIXORA_WEB_ORIGIN;
 const issuer = process.env.FIXORA_OIDC_ISSUER;
@@ -15,6 +16,7 @@ let stage = "start";
 let page;
 const browser = await chromium.launch({
   headless: true,
+  args: ["--use-fake-device-for-media-stream"],
   executablePath: process.env.FIXORA_PLAYWRIGHT_EXECUTABLE || undefined,
 });
 
@@ -187,6 +189,7 @@ try {
   context = await browser.newContext();
   page = await context.newPage();
   const initialNativeTokens = await nativeGrant(page, password);
+  assert.equal(claims(initialNativeTokens.access_token).email_verified, true, "Keycloak must confirm email verification");
   const initialProfileResponse = await apiRequest("users/me", initialNativeTokens.access_token);
   if (initialProfileResponse.status !== 200) {
     const accessClaims = claims(initialNativeTokens.access_token);
@@ -267,6 +270,9 @@ try {
   assert.equal((await apiRequest(deviceApi + "/passport/records", initialNativeTokens.access_token, "POST", { ...recordDraft, source: "verified" })).status, 422);
   console.log("Device registration, web editing, owner-reported history, persistence, CSRF and idempotency passed.");
 
+  stage = "browser live camera and microphone transport with synthetic media";
+  await exerciseBrowserLive({ page, web, deviceId, apiRequest, token: initialNativeTokens.access_token });
+
   stage = "web logout and renewed route protection";
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   if (new URL(page.url()).origin === new URL(issuer).origin) {
@@ -329,6 +335,9 @@ try {
   const otherId = (await otherCreated.json()).data.id;
   await otherContext.close();
   console.log("Two real Keycloak accounts were isolated across the device API.");
+
+  stage = "native-client live WebSocket protocol and owner isolation";
+  await exerciseNativeProtocol({ api, apiRequest, token: tokens.access_token, otherToken: otherTokens.access_token, deviceId, otherDeviceId: otherId });
 
   stage = "administrator assignment and refresh rotation";
   execFileSync("docker", [

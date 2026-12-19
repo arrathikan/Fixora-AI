@@ -6,6 +6,7 @@ import { createCredentialStore } from "../lib/auth-storage";
 import { createAuthTransport } from "../lib/native-oidc";
 import { MobileSession, canAccessWorkspace } from "../lib/session";
 import { createPassportApi, type PassportApi } from "../lib/passport-api";
+import { createLiveApi, type LiveApi } from "../lib/live-api";
 
 type AuthContextValue = {
   state: ReturnType<MobileSession["getSnapshot"]>;
@@ -15,6 +16,7 @@ type AuthContextValue = {
   signOut(): Promise<void>;
   updateProfile(patch: ProfilePatch): ReturnType<MobileSession["updateProfile"]>;
   passport: PassportApi;
+  live: LiveApi;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -37,6 +39,7 @@ function createNativeSession() {
 function SessionProvider({ session, children }: { session: MobileSession; children: ReactNode }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const passport = useMemo(() => createPassportApi((path, options) => session.requestPassport(path, options)), [session]);
+  const live = useMemo(() => createLiveApi((path, options) => session.requestLive(path, options)), [session]);
 
   useEffect(() => {
     void session.restore();
@@ -67,6 +70,7 @@ function SessionProvider({ session, children }: { session: MobileSession; childr
       signOut: () => session.signOut(),
       updateProfile: (patch) => session.updateProfile(patch),
       passport,
+      live,
     }}>{children}</AuthContext.Provider>
   );
 }
@@ -93,6 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signOut: async () => {},
         updateProfile: async () => { throw new AuthError("Sign-in is unavailable."); },
         passport: createPassportApi(async () => { throw new AuthError("Sign-in is unavailable."); }),
+        live: createLiveApi(async () => { throw new AuthError("Sign-in is unavailable."); }),
       }}>{children}</AuthContext.Provider>
     );
   }

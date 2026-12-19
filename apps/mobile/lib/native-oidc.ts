@@ -199,6 +199,14 @@ export function createAuthTransport(config: AuthConfiguration): AuthTransport {
         ...(options?.body ? { body: JSON.stringify(options.body) } : {}),
       });
     },
+    liveRequest(accessToken, path, options) {
+      if (!/^\/api\/v1\/live\/sessions(?:$|[/?])/.test(path)) throw new AuthError("Invalid live service request.");
+      return fetchJson(config.apiBaseUrl + path, {
+        method: options?.method ?? "GET",
+        headers: { Authorization: "Bearer " + accessToken, Accept: "application/json", ...(options?.body ? { "Content-Type": "application/json" } : {}) },
+        ...(options?.body ? { body: JSON.stringify(options.body) } : {}),
+      });
+    },
     endSession,
   };
 }

@@ -109,9 +109,12 @@ export FIXORA_MIGRATION_DB_HOST="$FIXORA_DB_HOST" FIXORA_MIGRATION_DB_PORT="$FIX
 export FIXORA_MIGRATION_DB_DATABASE="$FIXORA_DB_DATABASE" FIXORA_MIGRATION_DB_SSLMODE=disable
 export FIXORA_MIGRATION_DB_RUNTIME_ROLE="$FIXORA_DB_USER"
 export FIXORA_ENV=test FIXORA_HOST=127.0.0.1
+export FIXORA_LIVE_SESSION_MAX_SECONDS=1800 FIXORA_LIVE_TICKET_SECONDS=30
+export FIXORA_LIVE_HEARTBEAT_TIMEOUT_SECONDS=30 FIXORA_LIVE_RECONNECT_TIMEOUT_SECONDS=120 FIXORA_LIVE_MAX_CONNECTIONS=32
 export FIXORA_CORS_ORIGINS="[\"$FIXORA_WEB_ORIGIN\"]"
 export FIXORA_API_BASE_URL="http://127.0.0.1:$FIXORA_PORT"
 export NEXT_PUBLIC_API_BASE_URL="$FIXORA_API_BASE_URL"
+export FIXORA_WEB_LIVE_API_ORIGIN="$FIXORA_API_BASE_URL" FIXORA_WEB_LIVE_SAMPLE_INTERVAL_MS=1000
 export FIXORA_MAIL_API_URL="http://$(compose port mailpit 8025)"
 export NEXT_TELEMETRY_DISABLED=1
 
@@ -130,4 +133,22 @@ web_pid=$!
 curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$FIXORA_WEB_ORIGIN/" -o /dev/null
 
 node scripts/authentication.e2e.mjs
+python3 - "$test_dir/backend.log" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as log:
+    for line in log:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("event") == "live_connection_closed":
+            fields = (
+                "image_frames", "audio_chunks", "received_bytes", "inbound_bytes_per_second",
+                "dropped_frames", "dropped_audio_chunks", "queue_peak", "queue_capacity",
+                "duration_seconds", "reconnection", "protocol_errors", "mean_client_clock_age_ms",
+            )
+            print("Live transport measurement:", json.dumps({key: event.get(key) for key in fields}))
+PY
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}, {{.CPUPerc}} CPU' "$FIXORA_KC_CONTAINER" "$FIXORA_POSTGRES_CONTAINER"
