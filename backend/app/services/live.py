@@ -9,8 +9,14 @@ from app.auth.tokens import Identity
 from app.core.config import Settings
 from app.db.session import Database
 from app.live.tickets import TicketGrant
-from app.models.live import NONTERMINAL_STATUSES, TERMINAL_STATUSES, LiveRepairSession
+from app.models.live import (
+    NONTERMINAL_STATUSES,
+    TERMINAL_STATUSES,
+    AiDailyReservation,
+    LiveRepairSession,
+)
 from app.models.user import UserProfile
+from app.repositories.devices import model_match, record_page
 from app.schemas.live import SessionCreate, SessionInfo, SessionList
 from app.services.devices import require_device
 
@@ -113,17 +119,111 @@ async def create_session(
     )
     if existing is not None:
         raise HTTPException(status_code=409)
+    duration = settings.live_session_max_seconds
+    language = None
+    if data.ai_consent:
+        duration = min(duration, settings.gemini_live_max_seconds)
+        language = (
+            data.ai_language
+            or await session.scalar(
+                select(UserProfile.preferred_language).where(UserProfile.id == owner_id)
+            )
+            or "en"
+        )
+        await reserve_ai_time(session, owner_id, now, duration, settings)
     item = LiveRepairSession(
         owner_id=owner_id,
-        **data.model_dump(),
+        **data.model_dump(exclude={"ai_language"}),
+        ai_language=language,
+        ai_provider="openrouter" if data.ai_consent else None,
+        ai_model=settings.gemini_live_model if data.ai_consent else None,
         started_at=now,
-        expires_at=now + timedelta(seconds=settings.live_session_max_seconds),
+        expires_at=now + timedelta(seconds=duration),
         last_seen_at=now,
     )
     session.add(item)
     await session.flush()
     await session.refresh(item)
     return SessionInfo.model_validate(item)
+
+
+async def reserve_ai_time(
+    session: AsyncSession, owner_id: UUID, now: datetime, duration: int, settings: Settings
+) -> None:
+    """Reserve the full time allowance atomically under the existing owner lock."""
+    day = now.date()
+    reservation = await session.get(AiDailyReservation, (owner_id, day), with_for_update=True)
+    if reservation is None:
+        reservation = AiDailyReservation(owner_id=owner_id, day=day, reserved_seconds=0)
+        session.add(reservation)
+    if reservation.reserved_seconds + duration > settings.gemini_live_daily_seconds:
+        raise HTTPException(status_code=429)
+    reservation.reserved_seconds += duration
+
+
+async def open_ai_context(
+    database: Database, grant: TicketGrant, connection_id: UUID, settings: Settings
+) -> tuple[dict, tuple[int, int, int]]:
+    """Recheck authorization, consume a bounded connection attempt, and read owned context."""
+    async with database.sessions() as session, session.begin():
+        if not await active_owner(session, grant.owner_id):
+            raise HTTPException(status_code=403)
+        item = await require_session(session, grant.owner_id, grant.session_id)
+        now = datetime.now(UTC)
+        if (
+            not item.ai_consent
+            or item.status != "active"
+            or item.connection_id != connection_id
+            or grant.authorization_expires_at <= now
+            or item.expires_at <= now
+        ):
+            raise HTTPException(status_code=403)
+        if (
+            item.ai_connections >= settings.gemini_live_max_provider_connections
+            or item.ai_total_tokens >= settings.gemini_live_max_total_tokens
+        ):
+            raise HTTPException(status_code=429)
+        device = await require_device(session, grant.owner_id, item.device_id)
+        history, total = await record_page(session, device.id, 5, 0)
+        item.ai_connections += 1
+        # Account identifiers, nickname/free-form repair notes and other devices are excluded.
+        context = {
+            "language": item.ai_language,
+            "category": device.category,
+            "reported_manufacturer": device.manufacturer,
+            "reported_model": device.model,
+            "reported_variant": device.variant,
+            "registry_match": await model_match(session, device),
+            "reported_history_count": total,
+            "recent_owner_reported_history": [
+                {"kind": record.kind, "date": record.occurred_on.isoformat()} for record in history
+            ],
+        }
+        return context, (item.ai_input_tokens, item.ai_output_tokens, item.ai_total_tokens)
+
+
+async def record_ai_usage(
+    database: Database,
+    grant: TicketGrant,
+    connection_id: UUID,
+    counts: tuple[int, int, int],
+) -> None:
+    """Persist numerical provider totals only, never utterances or provider session IDs."""
+    async with database.sessions() as session, session.begin():
+        await session.execute(
+            update(LiveRepairSession)
+            .where(
+                LiveRepairSession.id == grant.session_id,
+                LiveRepairSession.owner_id == grant.owner_id,
+                LiveRepairSession.connection_id == connection_id,
+                LiveRepairSession.ai_consent.is_(True),
+            )
+            .values(
+                ai_input_tokens=LiveRepairSession.ai_input_tokens + counts[0],
+                ai_output_tokens=LiveRepairSession.ai_output_tokens + counts[1],
+                ai_total_tokens=LiveRepairSession.ai_total_tokens + counts[2],
+            )
+        )
 
 
 async def list_sessions(

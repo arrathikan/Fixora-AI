@@ -3,10 +3,13 @@ import { isUuid } from "./passport.ts";
 export const liveStatuses = ["created", "connecting", "active", "paused", "disconnected", "reconnecting", "completed", "cancelled", "failed", "expired"] as const;
 export type LiveStatus = typeof liveStatuses[number];
 export type LivePlatform = "web" | "ios" | "android";
-export type LiveSessionCreate = { device_id: string; client_platform: LivePlatform; camera_consent: boolean; microphone_consent: boolean };
-export type LiveSession = LiveSessionCreate & {
+export type LiveLanguage = "en" | "ta" | "si";
+export type LiveSessionCreate = { device_id: string; client_platform: LivePlatform; camera_consent: boolean; microphone_consent: boolean; ai_consent?: boolean; ai_language?: LiveLanguage };
+export type LiveSession = Omit<LiveSessionCreate, "ai_language"> & {
   id: string; status: LiveStatus; started_at: string; connected_at: string | null; ended_at: string | null;
   termination_reason: string | null; created_at: string; updated_at: string; expires_at: string;
+  ai_language?: LiveLanguage | null; ai_provider?: string | null; ai_model?: string | null;
+  ai_connections?: number; ai_input_tokens?: number; ai_output_tokens?: number; ai_total_tokens?: number;
 };
 export type LiveSessionPage = { items: LiveSession[]; total: number; limit: number; offset: number };
 export type LiveTicket = { ticket: string; expires_at: string };
@@ -15,17 +18,28 @@ export type LiveEvent =
   | { v: 1; type: "session_ready" | "connection_status" | "session_end"; status: LiveStatus; session_id?: string }
   | { v: 1; type: "heartbeat" }
   | { v: 1; type: "media_acknowledgement"; media: "audio" | "image"; sequence: number; dropped?: boolean; discontinuity?: boolean }
-  | { v: 1; type: "error"; code: string };
+  | { v: 1; type: "error"; code: string }
+  | { v: 1; type: "ai_ready"; model?: string; language?: LiveLanguage; context_reset?: boolean }
+  | { v: 1; type: "ai_unavailable" | "provider_error"; code: string }
+  | { v: 1; type: "ai_status"; state: "listening" | "processing" | "speaking" }
+  | { v: 1; type: "ai_interrupted" | "turn_completed" }
+  | { v: 1; type: "ai_session_ended"; reason: string }
+  | { v: 1; type: "input_transcription" | "output_transcription"; text: string; final: boolean }
+  | { v: 1; type: "usage_update"; input_tokens: number; output_tokens: number; total_tokens: number; estimated_cost_usd?: number };
 export type LiveConnectionState = "idle" | "connecting" | "active" | "paused" | "disconnected" | "reconnecting" | "ended" | "failed";
 
 export const LIVE_PROTOCOL_VERSION = 1;
 export const AUDIO_SAMPLE_RATE = 16_000;
+export const AI_AUDIO_SAMPLE_RATE = 24_000;
+export type LiveAudioSampleRate = typeof AUDIO_SAMPLE_RATE | typeof AI_AUDIO_SAMPLE_RATE;
 export const MEDIA_HEADER_BYTES = 18;
 export const MAX_IMAGE_BYTES = 192 * 1024;
 export const MAX_IMAGE_WIDTH = 640;
 export const MAX_IMAGE_HEIGHT = 480;
 export const MAX_AUDIO_BYTES = 3200;
 export const MIN_AUDIO_BYTES = 640;
+export const MIN_AI_AUDIO_BYTES = 960;
+export const MAX_AI_AUDIO_BYTES = 4800;
 const MAX_BUFFERED_BYTES = 256 * 1024;
 const HEARTBEAT_INTERVAL_MS = 10_000;
 const HEARTBEAT_TIMEOUT_MS = 30_000;
@@ -33,6 +47,7 @@ const CONNECT_TIMEOUT_MS = 12_000;
 const MAX_RECONNECT_ATTEMPTS = 5;
 
 const platforms = ["web", "ios", "android"] as const;
+export const liveLanguages = ["en", "ta", "si"] as const;
 const terminalStatuses = new Set<LiveStatus>(["completed", "cancelled", "failed", "expired"]);
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -40,6 +55,9 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 function isStatus(value: unknown): value is LiveStatus { return liveStatuses.some(status => status === value); }
 function isPlatform(value: unknown): value is LivePlatform { return platforms.some(platform => platform === value); }
+export function isLiveLanguage(value: unknown): value is LiveLanguage { return liveLanguages.some(language => language === value); }
+function code(value: unknown): value is string { return typeof value === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(value); }
+function modelName(value: unknown): value is string { return typeof value === "string" && /^[a-zA-Z0-9_./:-]{1,128}$/.test(value); }
 function timestamp(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
 }
@@ -57,11 +75,27 @@ function sessionValue(value: unknown): LiveSession {
     !timestamp(value.started_at) || (value.connected_at !== null && !timestamp(value.connected_at)) ||
     (value.ended_at !== null && !timestamp(value.ended_at)) ||
     (value.termination_reason !== null && (typeof value.termination_reason !== "string" || value.termination_reason.length > 120)) ||
-    !timestamp(value.created_at) || !timestamp(value.updated_at) || !timestamp(value.expires_at)) return invalid();
+    !timestamp(value.created_at) || !timestamp(value.updated_at) || !timestamp(value.expires_at) ||
+    (value.ai_consent !== undefined && typeof value.ai_consent !== "boolean") ||
+    (value.ai_language !== undefined && value.ai_language !== null && !isLiveLanguage(value.ai_language)) ||
+    (value.ai_provider !== undefined && value.ai_provider !== null && !modelName(value.ai_provider)) ||
+    (value.ai_model !== undefined && value.ai_model !== null && !modelName(value.ai_model)) ||
+    (value.ai_connections !== undefined && !integer(value.ai_connections, 0)) ||
+    (value.ai_input_tokens !== undefined && !integer(value.ai_input_tokens, 0)) ||
+    (value.ai_output_tokens !== undefined && !integer(value.ai_output_tokens, 0)) ||
+    (value.ai_total_tokens !== undefined && !integer(value.ai_total_tokens, 0))) return invalid();
   return { id: value.id, device_id: value.device_id, status: value.status, client_platform: value.client_platform,
     camera_consent: value.camera_consent, microphone_consent: value.microphone_consent,
     started_at: value.started_at, connected_at: value.connected_at, ended_at: value.ended_at,
-    termination_reason: value.termination_reason, created_at: value.created_at, updated_at: value.updated_at, expires_at: value.expires_at };
+    termination_reason: value.termination_reason, created_at: value.created_at, updated_at: value.updated_at, expires_at: value.expires_at,
+    ...(value.ai_consent !== undefined ? { ai_consent: value.ai_consent } : {}),
+    ...(value.ai_language !== undefined ? { ai_language: value.ai_language } : {}),
+    ...(value.ai_provider !== undefined ? { ai_provider: value.ai_provider } : {}),
+    ...(value.ai_model !== undefined ? { ai_model: value.ai_model } : {}),
+    ...(value.ai_connections !== undefined ? { ai_connections: value.ai_connections } : {}),
+    ...(value.ai_input_tokens !== undefined ? { ai_input_tokens: value.ai_input_tokens } : {}),
+    ...(value.ai_output_tokens !== undefined ? { ai_output_tokens: value.ai_output_tokens } : {}),
+    ...(value.ai_total_tokens !== undefined ? { ai_total_tokens: value.ai_total_tokens } : {}) };
 }
 export function decodeLiveSession(value: unknown): LiveSession { return sessionValue(envelope(value)); }
 export function decodeLiveSessions(value: unknown): LiveSessionPage {
@@ -92,11 +126,13 @@ export function liveSocketUrl(apiOrigin: string, sessionId: string, allowInsecur
   return url.href;
 }
 
-export type MediaPacket = { kind: 1 | 2 | 3; sequence: number; captureAt: number; width: number; height: number; payload: Uint8Array };
+export type MediaPacket = { kind: 1 | 2 | 3 | 4; sequence: number; captureAt: number; width: number; height: number; payload: Uint8Array };
 
 function validMedia(kind: number, payload: Uint8Array, width: number, height: number) {
   if (kind === 2) return integer(width, 1, MAX_IMAGE_WIDTH) && integer(height, 1, MAX_IMAGE_HEIGHT) && payload.length > 0 && payload.length <= MAX_IMAGE_BYTES;
-  return (kind === 1 || kind === 3) && width === 0 && height === 0 && payload.length >= MIN_AUDIO_BYTES && payload.length <= MAX_AUDIO_BYTES && payload.length % 2 === 0;
+  if (width !== 0 || height !== 0 || payload.length % 2 !== 0) return false;
+  if (kind === 4) return payload.length >= MIN_AI_AUDIO_BYTES && payload.length <= MAX_AI_AUDIO_BYTES;
+  return (kind === 1 || kind === 3) && payload.length >= MIN_AUDIO_BYTES && payload.length <= MAX_AUDIO_BYTES;
 }
 
 export function encodeMedia(packet: MediaPacket): ArrayBuffer {
@@ -122,7 +158,7 @@ export function decodeMedia(buffer: ArrayBuffer): MediaPacket {
   const width = view.getUint16(14);
   const height = view.getUint16(16);
   const payload = new Uint8Array(buffer, MEDIA_HEADER_BYTES);
-  if (view.getUint8(0) !== LIVE_PROTOCOL_VERSION || (kind !== 1 && kind !== 2 && kind !== 3) ||
+  if (view.getUint8(0) !== LIVE_PROTOCOL_VERSION || (kind !== 1 && kind !== 2 && kind !== 3 && kind !== 4) ||
     !validMedia(kind, payload, width, height) || !Number.isFinite(captureAt) || captureAt <= 0) throw new Error("Invalid media packet.");
   return { kind, sequence, captureAt, width, height, payload };
 }
@@ -140,7 +176,20 @@ export function decodeLiveEvent(raw: string): LiveEvent {
     (value.dropped === undefined || typeof value.dropped === "boolean") && (value.discontinuity === undefined || typeof value.discontinuity === "boolean")) {
     return { v: 1, type, media: value.media, sequence: value.sequence, dropped: value.dropped, discontinuity: value.discontinuity };
   }
-  if (type === "error" && typeof value.code === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(value.code)) return { v: 1, type, code: value.code };
+  if ((type === "error" || type === "ai_unavailable" || type === "provider_error") && code(value.code)) return { v: 1, type, code: value.code };
+  if (type === "ai_ready" && (value.model === undefined || modelName(value.model)) &&
+    (value.language === undefined || isLiveLanguage(value.language)) && (value.context_reset === undefined || typeof value.context_reset === "boolean")) {
+    return { v: 1, type, model: value.model, language: value.language, context_reset: value.context_reset };
+  }
+  if (type === "ai_status" && (value.state === "listening" || value.state === "processing" || value.state === "speaking")) return { v: 1, type, state: value.state };
+  if (type === "ai_interrupted" || type === "turn_completed") return { v: 1, type };
+  if (type === "ai_session_ended" && code(value.reason)) return { v: 1, type, reason: value.reason };
+  if ((type === "input_transcription" || type === "output_transcription") && typeof value.text === "string" && value.text.length <= 2000 &&
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value.text) && typeof value.final === "boolean") return { v: 1, type, text: value.text, final: value.final };
+  if (type === "usage_update" && integer(value.input_tokens, 0) && integer(value.output_tokens, 0) && integer(value.total_tokens, 0) &&
+    (value.estimated_cost_usd === undefined || (typeof value.estimated_cost_usd === "number" && Number.isFinite(value.estimated_cost_usd) && value.estimated_cost_usd >= 0))) {
+    return { v: 1, type, input_tokens: value.input_tokens, output_tokens: value.output_tokens, total_tokens: value.total_tokens, estimated_cost_usd: value.estimated_cost_usd };
+  }
   return invalid();
 }
 
@@ -149,7 +198,7 @@ type LiveConnectionOptions = {
   socketUrl: string;
   ticket: () => Promise<LiveTicket>;
   onEvent?: (event: LiveEvent) => void;
-  onAudio?: (bytes: Uint8Array) => void;
+  onAudio?: (bytes: Uint8Array, sampleRate: LiveAudioSampleRate) => void;
   onState?: (state: LiveConnectionState) => void;
   socketFactory?: (url: string) => WebSocket;
 };
@@ -167,6 +216,8 @@ export class LiveConnection {
   private lastReceived = 0;
   private audioSequence = 0;
   private imageSequence = 0;
+  private outputSequence: number | null = null;
+  private aiReady = false;
   private outstandingAudio = new Map<number, number>();
   private outstandingImages = new Map<number, number>();
 
@@ -188,6 +239,8 @@ export class LiveConnection {
     this.clearTimers();
     this.outstandingAudio.clear();
     this.outstandingImages.clear();
+    this.outputSequence = null;
+    this.aiReady = false;
     const socket = this.socket;
     this.socket = null;
     if (socket) {
@@ -252,7 +305,13 @@ export class LiveConnection {
         if (typeof event.data === "string") this.handleEvent(decodeLiveEvent(event.data), generation);
         else if (event.data instanceof ArrayBuffer) {
           const packet = decodeMedia(event.data);
-          if (packet.kind === 3 && this.state === "active") this.options.onAudio?.(packet.payload);
+          if ((packet.kind === 3 || (packet.kind === 4 && this.aiReady)) && this.state === "active") {
+            const difference = this.outputSequence === null ? 1 : (packet.sequence - this.outputSequence) >>> 0;
+            if (difference !== 0 && difference < 0x80000000) {
+              this.outputSequence = packet.sequence;
+              this.options.onAudio?.(packet.payload, packet.kind === 4 ? AI_AUDIO_SAMPLE_RATE : AUDIO_SAMPLE_RATE);
+            }
+          }
         } else throw new Error("Unsupported server data.");
       } catch { this.options.onEvent?.({ v: 1, type: "error", code: "invalid_server_message" }); this.finish("failed"); }
     };
@@ -287,6 +346,8 @@ export class LiveConnection {
     if (event.type === "media_acknowledgement") {
       (event.media === "audio" ? this.outstandingAudio : this.outstandingImages).delete(event.sequence);
     }
+    if (event.type === "ai_ready") this.aiReady = true;
+    if (event.type === "ai_unavailable" || event.type === "ai_session_ended") this.aiReady = false;
     this.options.onEvent?.(event);
   }
 

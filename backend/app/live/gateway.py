@@ -14,7 +14,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import Settings
 from app.core.logging import logger
 from app.db.session import Database
-from app.live.adapter import DevelopmentMediaAdapter, MediaAdapter, TransportOnlyAdapter
+from app.live.adapter import (
+    DevelopmentMediaAdapter,
+    LiveAIProvider,
+    MediaAdapter,
+    TransportOnlyAdapter,
+)
+from app.live.openrouter import OpenRouterLive, ProviderFailure
 from app.live.protocol import (
     AUDIO_INPUT,
     MAX_CAPTURE_AGE_MS,
@@ -29,7 +35,13 @@ from app.live.runtime import ConnectionState, LiveRuntime
 from app.live.tickets import TicketGrant
 from app.models.live import TERMINAL_STATUSES
 from app.schemas.live import SessionInfo
-from app.services.live import claim_connection, release_connection, socket_state
+from app.services.live import (
+    claim_connection,
+    open_ai_context,
+    record_ai_usage,
+    release_connection,
+    socket_state,
+)
 
 AUTH_TIMEOUT = 5
 SEND_TIMEOUT = 3
@@ -115,6 +127,7 @@ class LiveSocket:
         state: ConnectionState,
         settings: Settings,
         reconnecting: bool,
+        runtime: LiveRuntime,
     ) -> None:
         self.socket = socket
         self.database = database
@@ -124,6 +137,12 @@ class LiveSocket:
         self.state = state
         self.settings = settings
         self.reconnecting = reconnecting
+        self.runtime = runtime
+        self.provider: LiveAIProvider | None = None
+        self.provider_start: asyncio.Task | None = None
+        self.provider_attempted = False
+        self.provider_slot = False
+        self.provider_context_reset = reconnecting
         self.camera = False
         self.microphone = False
         self.buffer = MediaBuffer()
@@ -153,10 +172,13 @@ class LiveSocket:
         self.latency_samples = 0
         self.latency_sum_ms = 0.0
 
-    async def send(self, message: dict) -> None:
+    async def send(self, message: dict, *, active_only: bool = False) -> bool:
         async with self.send_lock:
+            if active_only and not self.authorized_active():
+                return False
             async with asyncio.timeout(SEND_TIMEOUT):
                 await self.socket.send_json({"v": 1, **message})
+            return True
 
     async def status(self, event: str) -> None:
         await self.send(
@@ -188,7 +210,7 @@ class LiveSocket:
         )
 
     def enabled(self, packet: MediaPacket) -> bool:
-        return self.state.status == "active" and (
+        return self.authorized_active() and (
             self.microphone if packet.kind == AUDIO_INPUT else self.camera
         )
 
@@ -196,6 +218,136 @@ class LiveSocket:
         for item in self.buffer.clear():
             await self.ack(item, dropped=True)
         await self.adapter.cancel()
+
+    def authorized_active(self) -> bool:
+        return (
+            self.state.status == "active"
+            and not self.state.pause_pending
+            and datetime.now(UTC) < self.grant.authorization_expires_at
+        )
+
+    def estimate(self, totals: list[int]) -> float:
+        seconds = max(0, (datetime.now(UTC) - self.info.started_at).total_seconds())
+        extra = max(0, totals[2] - totals[0] - totals[1])
+        input_rate = self.settings.gemini_live_text_input_usd_per_million
+        output_rate = self.settings.gemini_live_text_output_usd_per_million
+        return (
+            seconds / 60 * self.settings.gemini_live_video_usd_per_minute
+            + (
+                totals[0] * input_rate
+                + totals[1] * output_rate
+                + extra * max(input_rate, output_rate)
+            )
+            / 1_000_000
+        )
+
+    def start_provider(self) -> None:
+        if not self.info.ai_consent or self.provider_attempted or not self.authorized_active():
+            return
+        self.provider_attempted = True
+        self.provider_start = asyncio.create_task(self.connect_provider())
+
+    def release_provider_slot(self) -> None:
+        if self.provider_slot:
+            self.provider_slot = False
+            self.runtime.release_ai()
+
+    async def provider_control(self, message: dict) -> None:
+        if message.get("type") == "ai_session_ended":
+            self.release_provider_slot()
+        if self.authorized_active():
+            if message.get("type") == "usage_update":
+                estimate = self.estimate(
+                    [message[key] for key in ("input_tokens", "output_tokens", "total_tokens")]
+                )
+                message = {**message, "estimated_cost_usd": round(estimate, 6)}
+                await self.send(message, active_only=True)
+                if estimate >= self.settings.gemini_live_max_estimated_session_usd:
+                    raise ProviderFailure("spending_limit")
+                return
+            await self.send(message, active_only=True)
+
+    async def send_audio(self, pcm: bytes, kind: int) -> None:
+        async with self.send_lock:
+            if not self.authorized_active():
+                return
+            payload = encode_audio_output(self.output_sequence, pcm, kind)
+            self.output_sequence = (self.output_sequence + 1) & 0xFFFFFFFF
+            await asyncio.wait_for(self.socket.send_bytes(payload), SEND_TIMEOUT)
+
+    async def report_provider_usage(self, counts: tuple[int, int, int]) -> None:
+        await record_ai_usage(self.database, self.grant, self.connection_id, counts)
+
+    async def connect_provider(self) -> None:
+        reason = None
+        try:
+            if not self.settings.gemini_live_enabled:
+                raise ProviderFailure("provider_disabled")
+            key = self.settings.openrouter_api_key
+            if not key or not key.get_secret_value().strip():
+                raise ProviderFailure("missing_api_key")
+            if not self.runtime.acquire_ai():
+                raise ProviderFailure("capacity_exceeded")
+            self.provider_slot = True
+            context, counts = await open_ai_context(
+                self.database, self.grant, self.connection_id, self.settings
+            )
+            if self.estimate(list(counts)) >= self.settings.gemini_live_max_estimated_session_usd:
+                raise ProviderFailure("spending_limit")
+            self.provider = OpenRouterLive(
+                self.settings,
+                context,
+                self.provider_control,
+                self.send_audio,
+                self.report_provider_usage,
+                counts,
+                connector=self.socket.app.state.openrouter_connector,
+            )
+            await self.provider.start()
+            if not self.authorized_active():
+                raise ProviderFailure("session_not_active")
+            sent = await self.send(
+                {
+                    "type": "ai_ready",
+                    "model": self.info.ai_model,
+                    "language": self.info.ai_language,
+                    "context_reset": self.provider_context_reset,
+                },
+                active_only=True,
+            )
+            if not sent:
+                raise ProviderFailure("session_not_active")
+            self.provider_context_reset = True
+            await self.provider.activate()
+            return
+        except ProviderFailure as exc:
+            reason = exc.code
+        except HTTPException as exc:
+            reason = "usage_limit" if exc.status_code == 429 else "provider_unavailable"
+        except (SQLAlchemyError, TimeoutError, RuntimeError, OSError, ValueError):
+            reason = "provider_unavailable"
+        finally:
+            if reason is not None:
+                if self.provider is not None:
+                    await self.provider.close()
+                    self.provider = None
+                self.release_provider_slot()
+        if reason and self.state.status == "active":
+            await self.send({"type": "ai_unavailable", "code": reason}, active_only=True)
+
+    async def stop_provider(self, *, paused: bool = False) -> None:
+        task, self.provider_start = self.provider_start, None
+        if task is not None:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        provider, self.provider = self.provider, None
+        if provider is not None:
+            await provider.close()
+        self.release_provider_slot()
+        if paused and self.provider_attempted:
+            self.provider_attempted = False
+            await self.send({"type": "ai_session_ended", "reason": "paused"})
 
     async def worker(self) -> None:
         while True:
@@ -205,8 +357,13 @@ class LiveSocket:
                 await self.ack(item, dropped=True)
                 continue
             # Keep provider work outside the receive loop. No raw media is persisted.
-            await self.adapter.consume(item.packet)
-            await self.ack(item, dropped=False)
+            provider = self.provider
+            if provider is not None and provider.ready:
+                forwarded = await provider.consume(item.packet)
+                await self.ack(item, dropped=not forwarded)
+            else:
+                await self.adapter.consume(item.packet)
+                await self.ack(item, dropped=False)
 
     async def synchronize(self, *, touch: bool = False, action: str | None = None) -> None:
         if datetime.now(UTC) >= self.grant.authorization_expires_at:
@@ -224,18 +381,38 @@ class LiveSocket:
         if not self.state.changed:
             self.state.status = info.status
         self.next_check = monotonic() + STATE_CHECK_INTERVAL
-        if self.state.status != "active":
+        pause_pending = self.state.pause_pending
+        if self.state.status != "active" or pause_pending:
             self.camera = False
             self.microphone = False
+            await self.stop_provider(
+                paused=self.state.status == "paused" or self.state.pause_pending
+            )
             await self.discard()
+            self.state.pause_pending = False
+        provider = self.provider
+        if provider is not None and not provider.closed:
+            if (
+                not provider.ready
+                and self.provider_start is not None
+                and self.provider_start.done()
+            ):
+                await provider.fail("provider_disconnected")
+            elif (
+                self.estimate(provider.totals)
+                >= self.settings.gemini_live_max_estimated_session_usd
+            ):
+                await provider.fail("spending_limit")
         if self.state.status in TERMINAL_STATUSES:
             await self.status("session_end")
             raise CloseSocket(1000)
         if self.state.status != previous or action is not None:
             await self.status("connection_status")
+        if self.state.status != previous or action is not None or pause_pending:
+            self.start_provider()
 
     async def fixture(self) -> None:
-        if self.settings.env == "production":
+        if self.settings.env == "production" or self.info.ai_consent:
             await self.send({"type": "error", "code": "test_audio_unavailable"})
             return
         if self.state.status != "active":
@@ -250,15 +427,7 @@ class LiveSocket:
 
     async def output_worker(self) -> None:
         async for event in self.adapter.events():
-            async with self.send_lock:
-                if (
-                    self.state.status != "active"
-                    or datetime.now(UTC) >= self.grant.authorization_expires_at
-                ):
-                    continue
-                payload = encode_audio_output(self.output_sequence, event.pcm)
-                self.output_sequence = (self.output_sequence + 1) & 0xFFFFFFFF
-                await asyncio.wait_for(self.socket.send_bytes(payload), SEND_TIMEOUT)
+            await self.send_audio(event.pcm, 3)
 
     async def handle_control(self, raw: str) -> None:
         message = control(raw)
@@ -326,7 +495,10 @@ class LiveSocket:
         try:
             await self.synchronize()
             await self.status("session_ready")
+            self.start_provider()
             while True:
+                if self.provider_start is not None and self.provider_start.done():
+                    self.provider_start.result()
                 for worker in workers:
                     if worker.done():
                         worker.result()
@@ -370,6 +542,7 @@ class LiveSocket:
                 worker.cancel()
             await asyncio.gather(*workers, return_exceptions=True)
             self.buffer.clear()
+            await self.stop_provider()
             await self.adapter.close()
 
     def metrics(self, active_connections: int) -> dict:
@@ -439,7 +612,7 @@ async def live_socket(socket: WebSocket, session_id: UUID) -> None:
         state = ConnectionState(info.status)
         runtime.connections[session_id] = state
         connection = LiveSocket(
-            socket, database, grant, connection_id, info, state, settings, reconnecting
+            socket, database, grant, connection_id, info, state, settings, reconnecting, runtime
         )
         await connection.run()
     except CloseSocket as exc:

@@ -124,6 +124,9 @@ export FIXORA_MIGRATION_DB_HOST="$FIXORA_DB_HOST" FIXORA_MIGRATION_DB_PORT="$FIX
 export FIXORA_MIGRATION_DB_DATABASE="$FIXORA_DB_DATABASE" FIXORA_MIGRATION_DB_SSLMODE=disable
 export FIXORA_MIGRATION_DB_RUNTIME_ROLE="$FIXORA_DB_USER"
 export FIXORA_ENV=test FIXORA_HOST=127.0.0.1
+# Never connect to a paid or external AI provider during the integration suite.
+export FIXORA_GEMINI_LIVE_ENABLED=false OPENROUTER_API_KEY=
+export FIXORA_AI_E2E="${FIXORA_AI_E2E:-true}"
 export FIXORA_LIVE_SESSION_MAX_SECONDS=1800 FIXORA_LIVE_TICKET_SECONDS=30
 export FIXORA_LIVE_HEARTBEAT_TIMEOUT_SECONDS=30 FIXORA_LIVE_RECONNECT_TIMEOUT_SECONDS=120 FIXORA_LIVE_MAX_CONNECTIONS=32
 export FIXORA_CORS_ORIGINS="[\"$FIXORA_WEB_ORIGIN\"]"
@@ -134,7 +137,11 @@ export FIXORA_MAIL_API_URL="http://$(compose port mailpit 8025)"
 export NEXT_TELEMETRY_DISABLED=1
 
 uv run --directory backend --locked alembic upgrade head
-(cd backend && exec .venv/bin/python -m app) > "$test_dir/backend.log" 2>&1 &
+backend_module=app
+if [ "$FIXORA_AI_E2E" = true ]; then
+    backend_module=tests.live_ai_test_server
+fi
+(cd backend && exec .venv/bin/python -m "$backend_module") > "$test_dir/backend.log" 2>&1 &
 backend_pid=$!
 curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$FIXORA_API_BASE_URL/api/v1/ready" -o /dev/null
 

@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StrictBool, model_validator
 
+AiLanguage = Literal["en", "ta", "si"]
 ClientPlatform = Literal["web", "ios", "android"]
 LiveStatus = Literal[
     "created",
@@ -26,6 +27,8 @@ class SessionCreate(BaseModel):
     client_platform: ClientPlatform
     camera_consent: StrictBool
     microphone_consent: StrictBool
+    ai_consent: StrictBool = False
+    ai_language: AiLanguage | None = None
 
     @model_validator(mode="after")
     def require_consent(self):
@@ -43,6 +46,14 @@ class SessionInfo(BaseModel):
     client_platform: ClientPlatform
     camera_consent: bool
     microphone_consent: bool
+    ai_consent: bool = False
+    ai_language: AiLanguage | None = None
+    ai_provider: str | None = None
+    ai_model: str | None = None
+    ai_connections: int = 0
+    ai_input_tokens: int = 0
+    ai_output_tokens: int = 0
+    ai_total_tokens: int = 0
     started_at: datetime
     connected_at: datetime | None
     ended_at: datetime | None

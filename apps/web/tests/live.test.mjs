@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import { parseLiveMutation } from "../src/lib/live-api.ts";
 import { captureDimensions, PcmPlayback, WebCapture } from "../src/lib/live-media.ts";
 import { liveDuration, isTerminalSession } from "../src/lib/live-presentation.ts";
+import { appendTranscript, emptyTranscript, interruptTranscript, aiErrorMessage } from "../src/lib/live-ai-presentation.ts";
 
 const id = "b11977b0-cfda-4492-89dc-5a4106b1ac22";
 
@@ -145,6 +146,105 @@ test("test audio decodes PCM into a bounded playback queue and stops every queue
     playback.stop();
     assert.ok(sources.every(source => source.stopped));
     assert.equal(contextClosed, true);
+    assert.equal(statuses.at(-1), "Audio off");
+  } finally { playback.stop(); restore(); }
+});
+
+
+test("AI session consent is opt-in and validated without changing the transport-only request", () => {
+  const request = { operation: "create", device_id: id, camera_consent: true, microphone_consent: true };
+  const transport = parseLiveMutation(request);
+  assert.equal(transport.body.ai_consent, undefined);
+  assert.equal(transport.body.ai_language, undefined);
+  assert.deepEqual(parseLiveMutation({ ...request, ai_consent: false, ai_language: "ta" }), transport);
+  assert.equal(parseLiveMutation({ ...request, ai_consent: "yes", ai_language: "en" }), null);
+  assert.equal(parseLiveMutation({ ...request, ai_consent: true, ai_language: "invalid" }), null);
+  assert.equal(parseLiveMutation({ ...request, ai_consent: true, camera_consent: false, microphone_consent: false }), null);
+  for (const ai_language of ["en", "ta", "si"]) {
+    assert.deepEqual(parseLiveMutation({ ...request, ai_consent: true, ai_language }).body, { ...transport.body, ai_consent: true, ai_language });
+  }
+});
+
+test("AI transcript merges incremental speech, preserves turn order and clears uncompleted assistant responses", () => {
+  let state = appendTranscript(emptyTranscript, "user", "The screen", false);
+  state = appendTranscript(state, "assistant", "What does the display show?", true);
+  state = appendTranscript(state, "user", " is dark", false);
+  state = appendTranscript(state, "user", "", true);
+  assert.deepEqual(state.entries, [
+    { id: 0, speaker: "user", text: "The screen is dark", final: true },
+    { id: 1, speaker: "assistant", text: "What does the display show?", final: true },
+  ]);
+  const next = appendTranscript(state, "assistant", "Uncompleted response", false);
+  assert.deepEqual(interruptTranscript(next).entries, state.entries);
+  assert.deepEqual(appendTranscript(next, "user", "", true), next);
+  assert.deepEqual(emptyTranscript.entries, []);
+  const longText = "a".repeat(2000);
+  state = appendTranscript(emptyTranscript, "user", longText, false);
+  state = appendTranscript(state, "user", longText, true);
+  assert.equal(state.entries[0].text.length, 2048);
+  for (let index = 0; index < 60; index++) state = appendTranscript(state, "user", String(index), true);
+  assert.equal(state.entries.length, 50);
+  assert.equal(state.entries.at(-1).text, "59");
+  assert.equal(new Set(state.entries.map(entry => entry.id)).size, 50);
+});
+
+test("AI provider failures are translated into safe, actionable fixed messages", () => {
+  assert.match(aiErrorMessage("missing_api_key"), /not configured/);
+  assert.match(aiErrorMessage("provider_authentication"), /could not authenticate/);
+  assert.match(aiErrorMessage("provider_quota"), /usage or spending limit/);
+  assert.match(aiErrorMessage("safety_blocked"), /withheld/);
+  assert.match(aiErrorMessage("provider_disconnected"), /Pause and resume/);
+  assert.equal(aiErrorMessage("arbitrary upstream text"), aiErrorMessage("unknown"));
+});
+
+test("AI audio is decoded at 24 kHz, never plays transport fixture data, and interruption clears queued sources", async () => {
+  const sources = [];
+  const statuses = [];
+  const contexts = [];
+  class AudioContext {
+    state = "suspended";
+    currentTime = 0;
+    destination = {};
+    constructor() { contexts.push(this); }
+    async resume() { this.state = "running"; }
+    async close() { this.state = "closed"; }
+    createBuffer(_channels, count, rate) {
+      const data = new Float32Array(count);
+      return { data, sampleRate: rate, duration: count / rate, getChannelData: () => data };
+    }
+    createBufferSource() {
+      const source = { buffer: null, stopped: false, connect() {}, disconnect() {}, start(at) { this.at = at; }, stop() { this.stopped = true; } };
+      sources.push(source);
+      return source;
+    }
+  }
+  const restore = globalValue("AudioContext", AudioContext);
+  const playback = new PcmPlayback(status => statuses.push(status));
+  try {
+    assert.equal(await playback.prepare("ai"), true);
+    assert.equal(playback.isPrepared("ai"), true);
+    assert.equal(playback.isPrepared("test"), false);
+    assert.equal(statuses.at(-1), "Ready for AI audio");
+    for (const length of [2, 640, 959, 961, 4802]) assert.equal(playback.enqueue(new Uint8Array(length), 24000), false);
+    assert.equal(playback.enqueue(new Uint8Array(960), 16000), false);
+    assert.equal(sources.length, 0);
+    const bytes = new Uint8Array(960);
+    new DataView(bytes.buffer).setInt16(0, -16384, true);
+    assert.equal(playback.enqueue(bytes, 24000), true);
+    assert.equal(playback.enqueue(bytes, 24000), true);
+    assert.equal(sources[0].buffer.sampleRate, 24000);
+    assert.equal(sources[0].buffer.data[0], -0.5);
+    assert.ok(Math.abs(sources[1].at - sources[0].at - 0.02) < 1e-6);
+    assert.equal(statuses.at(-1), "Playing AI audio");
+    playback.clear();
+    assert.ok(sources.every(source => source.stopped));
+    assert.equal(playback.isPrepared("ai"), true);
+    assert.equal(statuses.at(-1), "Ready for AI audio");
+    assert.equal(contexts[0].state, "running");
+    assert.equal(playback.enqueue(bytes, 24000), true);
+    playback.stop();
+    assert.equal(playback.enqueue(bytes, 24000), false);
+    assert.equal(contexts[0].state, "closed");
     assert.equal(statuses.at(-1), "Audio off");
   } finally { playback.stop(); restore(); }
 });

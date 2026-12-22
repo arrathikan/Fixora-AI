@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Camera, CameraOff, Mic, MicOff, Pause, Play, RotateCw, Volume2, Square } from "lucide-react";
-import { decodeLiveSession, decodeLiveTicket, LiveConnection, liveSocketUrl, type LiveConnectionState, type LiveEvent, type LiveSession } from "@fixora/shared/live";
+import { AI_AUDIO_SAMPLE_RATE, AUDIO_SAMPLE_RATE, decodeLiveSession, decodeLiveTicket, LiveConnection, liveSocketUrl, type LiveConnectionState, type LiveEvent, type LiveLanguage, type LiveSession } from "@fixora/shared/live";
 import { deviceTitle, type DeviceInfo } from "@fixora/shared/passport";
 import { isTerminalSession, liveDuration, liveStatusLabel, liveTime } from "../lib/live-presentation";
 import { PcmPlayback, WebCapture, type MediaState } from "../lib/live-media";
+import { aiErrorMessage, appendTranscript, emptyTranscript, interruptTranscript } from "../lib/live-ai-presentation";
 
 type Props = {
   devices: DeviceInfo[];
   initialDeviceId: string | null;
   initialSession: LiveSession | null;
+  preferredLanguage: LiveLanguage;
   csrf: string;
   apiOrigin: string;
   allowInsecure: boolean;
@@ -25,6 +27,12 @@ const errorMessages: Record<string, string> = {
   permission_required: "Enable the media source before sending it.", rate_limited: "The media gateway is limiting traffic. Some data may be dropped.",
   invalid_server_message: "The live media connection returned an unsupported response.",
 };
+type AiState = "connecting" | "ready" | "listening" | "processing" | "speaking" | "paused" | "disconnected" | "unavailable" | "ended";
+const aiLabels: Record<AiState, string> = {
+  connecting: "Connecting to AI", ready: "AI ready", listening: "Listening", processing: "Processing response",
+  speaking: "Speaking", paused: "AI paused", disconnected: "AI disconnected", unavailable: "AI unavailable", ended: "AI connection ended",
+};
+type Usage = Extract<LiveEvent, { type: "usage_update" }>;
 
 function subscribeNetwork(notify: () => void) {
   window.addEventListener("online", notify);
@@ -53,12 +61,21 @@ function inputOptions(devices: MediaDeviceInfo[], kind: "videoinput" | "audioinp
   return devices.filter(device => device.kind === kind && device.deviceId).map((device, index) => ({ id: device.deviceId, label: device.label || `${label} ${index + 1}` }));
 }
 
-export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csrf, apiOrigin, allowInsecure, sampleIntervalMs }: Props) {
+export function LiveSessionPanel({ devices, initialDeviceId, initialSession, preferredLanguage, csrf, apiOrigin, allowInsecure, sampleIntervalMs }: Props) {
   const [session, setSession] = useState(initialSession);
   const sessionRef = useRef(initialSession);
   const [selectedId, setSelectedId] = useState(initialSession?.device_id ?? initialDeviceId ?? devices[0]?.id ?? "");
   const [cameraConsent, setCameraConsent] = useState(initialSession?.camera_consent ?? false);
   const [microphoneConsent, setMicrophoneConsent] = useState(initialSession?.microphone_consent ?? false);
+  const [aiConsent, setAiConsent] = useState(initialSession?.ai_consent ?? false);
+  const [aiLanguage, setAiLanguage] = useState<LiveLanguage>(initialSession?.ai_language ?? preferredLanguage);
+  const [aiState, setAiState] = useState<AiState>("disconnected");
+  const [aiModel, setAiModel] = useState<string | null>(initialSession?.ai_model ?? null);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [transcript, setTranscript] = useState(emptyTranscript);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const aiReadyRef = useRef(false);
+  const aiSpeakingRef = useRef(false);
   const [camera, setCamera] = useState<MediaState>("off");
   const [microphone, setMicrophone] = useState<MediaState>("off");
   const [micUsed, setMicUsed] = useState(false);
@@ -94,7 +111,10 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
   const device = devices.find(item => item.id === selectedId);
   const terminal = Boolean(session && isTerminalSession(session.status));
   const connected = connectionState === "active" || connectionState === "paused";
-  const canEnableMedia = !terminal && (!session || (session.status === "active" && connectionState === "active"));
+  const canEnableMedia = !terminal && (!session || (session.status === "active" && connectionState === "active" &&
+    (!session.ai_consent || ["ready", "listening", "processing", "speaking"].includes(aiState))));
+  const aiEnabled = session ? session.ai_consent === true : aiConsent;
+  const latestFinalTranscript = transcript.entries.findLast(entry => entry.final);
 
   const publishSession = useCallback((next: LiveSession | null) => {
     sessionRef.current = next;
@@ -125,13 +145,22 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
     const previous = connection.current;
     connection.current = null;
     previous?.stop();
+    aiReadyRef.current = false;
+    aiSpeakingRef.current = false;
+    if (mounted.current && sessionRef.current?.ai_consent) {
+      setAiState("disconnected");
+      setTranscript(emptyTranscript);
+    }
     if (mounted.current) setConnectionState("disconnected");
   }, []);
 
   useEffect(() => {
     mounted.current = true;
     function hide() {
-      if (document.visibilityState === "hidden") stopMedia();
+      if (document.visibilityState === "hidden") {
+        if (sessionRef.current?.ai_consent || (!sessionRef.current && busyRef.current)) leave();
+        else stopMedia();
+      }
     }
     function leave() {
       generation.current += 1;
@@ -139,7 +168,7 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
       busyRef.current = false;
       if (mounted.current) setBusy(false);
     }
-    function offline() { stopMedia(); }
+    function offline() { if (sessionRef.current?.ai_consent || (!sessionRef.current && busyRef.current)) leave(); else stopMedia(); }
     document.addEventListener("visibilitychange", hide);
     window.addEventListener("pagehide", leave);
     window.addEventListener("offline", offline);
@@ -188,7 +217,8 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
         if (state === "on") void refreshInputs();
       },
       onLevel: value => { if (mounted.current) setLevel(value); },
-      canSend: () => document.visibilityState === "visible" && sessionRef.current?.status === "active" && connection.current?.canSendMedia() === true,
+      canSend: () => document.visibilityState === "visible" && sessionRef.current?.status === "active" &&
+        (!sessionRef.current.ai_consent || aiReadyRef.current) && connection.current?.canSendMedia() === true,
       onImage: (bytes, width, height, capturedAt) => { if (cameraAuthorized.current) connection.current?.sendImage(bytes, width, height, capturedAt); },
       onAudio: (bytes, capturedAt) => { if (micAuthorized.current) connection.current?.sendAudio(bytes, capturedAt); },
     });
@@ -200,6 +230,24 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
       const next = decodeLiveSession(await liveRequest(csrf, { operation: "read", id }));
       if (mounted.current && sessionRef.current?.id === id) publishSession(next);
     } catch { if (mounted.current) setNotice("Session details could not be refreshed. Check Repair History for the latest status."); }
+  }
+
+  function ensurePlayback() {
+    return playback.current ?? (playback.current = new PcmPlayback(status => {
+      if (!mounted.current) return;
+      setPlaybackStatus(status);
+      if (["Test audio played", "Audio playback unavailable", "Audio playback interrupted"].includes(status)) {
+        audioBusyRef.current = false; setAudioBusy(false);
+        if (audioTimeout.current !== null) clearTimeout(audioTimeout.current);
+        audioTimeout.current = null;
+      }
+    }));
+  }
+
+  async function prepareAiAudio() {
+    if (document.visibilityState !== "visible") return;
+    const player = ensurePlayback();
+    if (!player.isPrepared("ai")) await player.prepare("ai");
   }
 
   function handleEvent(event: LiveEvent, active: LiveConnection, id: string) {
@@ -227,22 +275,98 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
       }
       if (event.type === "session_end" || isTerminalSession(event.status)) {
         stopMedia(); setCounts({ ...countsRef.current });
+        aiReadyRef.current = false; aiSpeakingRef.current = false; setAiState("ended"); setTranscript(emptyTranscript);
         void refreshSession(id);
       }
+      return;
+    }
+    if (!sessionRef.current?.ai_consent) return;
+    switch (event.type) {
+      case "ai_ready":
+        aiReadyRef.current = true;
+        aiSpeakingRef.current = false;
+        setAiModel(event.model ?? sessionRef.current.ai_model ?? null);
+        if (event.language) setAiLanguage(event.language);
+        setAiState("ready");
+        setAiNotice(event.context_reset ? "A new AI connection started. Earlier conversation context may have been lost." : null);
+        if (event.context_reset) {
+          playback.current?.clear();
+          setTranscript(emptyTranscript);
+        }
+        break;
+      case "ai_status":
+        if (aiReadyRef.current) {
+          aiSpeakingRef.current = event.state === "speaking";
+          setAiState(event.state);
+        }
+        break;
+      case "ai_interrupted":
+        aiSpeakingRef.current = false;
+        playback.current?.clear(); setTranscript(interruptTranscript);
+        if (aiReadyRef.current) setAiState("listening");
+        break;
+      case "input_transcription":
+        if (aiReadyRef.current) setTranscript(previous => appendTranscript(previous, "user", event.text, event.final));
+        break;
+      case "output_transcription":
+        if (aiReadyRef.current && event.final) {
+          setTranscript(previous => appendTranscript(previous, "assistant", event.text, true));
+          setAiNotice(previous => previous === aiErrorMessage("safety_blocked") ? null : previous);
+        }
+        break;
+      case "turn_completed":
+        aiSpeakingRef.current = false;
+        if (aiReadyRef.current) setAiState("ready");
+        break;
+      case "usage_update":
+        setUsage(event);
+        break;
+      case "provider_error":
+        aiSpeakingRef.current = false;
+        setAiNotice(aiErrorMessage(event.code));
+        playback.current?.clear();
+        setTranscript(interruptTranscript);
+        break;
+      case "ai_unavailable":
+        aiReadyRef.current = false; aiSpeakingRef.current = false;
+        stopMedia();
+        setAiState("unavailable"); setAiNotice(aiErrorMessage(event.code));
+        setTranscript(emptyTranscript);
+        break;
+      case "ai_session_ended":
+        aiReadyRef.current = false; aiSpeakingRef.current = false;
+        stopMedia();
+        setAiState(event.reason === "paused" ? "paused" : "ended");
+        if (event.reason !== "paused") setAiNotice(aiErrorMessage(event.reason));
+        setTranscript(emptyTranscript);
+        break;
     }
   }
 
   function connect(next: LiveSession) {
     if (connection.current) stopConnection();
+    if (next.ai_consent) setAiState(next.status === "paused" ? "paused" : "connecting");
     const active = new LiveConnection({
       sessionId: next.id, socketUrl: liveSocketUrl(apiOrigin, next.id, allowInsecure),
       ticket: async () => decodeLiveTicket(await liveRequest(csrf, { operation: "ticket", id: next.id })),
       onEvent: event => handleEvent(event, active, next.id),
-      onAudio: bytes => { if (connection.current === active) playback.current?.enqueue(bytes); },
+      onAudio: (bytes, rate) => {
+        if (connection.current !== active || sessionRef.current?.status !== "active" || document.visibilityState !== "visible") return;
+        if (sessionRef.current.ai_consent) {
+          if (rate === AI_AUDIO_SAMPLE_RATE && aiReadyRef.current && aiSpeakingRef.current) playback.current?.enqueue(bytes, rate);
+        } else if (rate === AUDIO_SAMPLE_RATE && audioBusyRef.current) playback.current?.enqueue(bytes, rate);
+      },
       onState: state => {
         if (connection.current !== active || !mounted.current) return;
         setConnectionState(state);
-        if (["paused", "disconnected", "reconnecting", "ended", "failed"].includes(state)) stopMedia();
+        if (["paused", "disconnected", "reconnecting", "ended", "failed"].includes(state)) {
+          stopMedia();
+          if (sessionRef.current?.ai_consent) {
+            aiReadyRef.current = false; aiSpeakingRef.current = false;
+            setAiState(state === "paused" ? "paused" : state === "ended" ? "ended" : "disconnected");
+            setTranscript(emptyTranscript);
+          }
+        }
         if (state === "failed") setNotice("The connection could not be restored. Reconnect manually or end this session.");
       },
     });
@@ -257,8 +381,19 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
     let created: LiveSession | null = null;
     try {
       liveSocketUrl(apiOrigin, device.id, allowInsecure);
-      created = decodeLiveSession(await liveRequest(csrf, { operation: "create", device_id: device.id, camera_consent: cameraConsent, microphone_consent: microphoneConsent }));
-      if (!mounted.current || version !== generation.current) {
+      if (aiConsent) {
+        setTranscript(emptyTranscript); setAiNotice(null); setUsage(null);
+        await prepareAiAudio();
+      }
+      if (!mounted.current || version !== generation.current || document.visibilityState !== "visible") {
+        playback.current?.stop();
+        return;
+      }
+      created = decodeLiveSession(await liveRequest(csrf, {
+        operation: "create", device_id: device.id, camera_consent: cameraConsent, microphone_consent: microphoneConsent,
+        ...(aiConsent ? { ai_consent: true, ai_language: aiLanguage } : {}),
+      }));
+      if (!mounted.current || version !== generation.current || document.visibilityState !== "visible") {
         void liveRequest(csrf, { operation: "end", id: created.id, reason: "cancelled" }).catch(() => {});
         return;
       }
@@ -267,15 +402,29 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
     } catch (error) {
       if (mounted.current && version === generation.current) setNotice(error instanceof Error ? error.message : "Unable to start the live session.");
       if (created) stopMedia();
+      else if (aiConsent) playback.current?.stop();
     } finally {
       if (version === generation.current) { busyRef.current = false; if (mounted.current) setBusy(false); }
     }
   }
 
-  function reconnect() {
-    if (!sessionRef.current || isTerminalSession(sessionRef.current.status)) return;
+  async function reconnect() {
+    const current = sessionRef.current;
+    if (!current || isTerminalSession(current.status) || busyRef.current) return;
     setNotice(null);
-    try { connect(sessionRef.current); } catch (error) { setNotice(error instanceof Error ? error.message : "Unable to reconnect."); }
+    const version = generation.current;
+    busyRef.current = true; setBusy(true);
+    try {
+      if (current.ai_consent && current.status === "active") {
+        stopMedia();
+        await prepareAiAudio();
+      }
+      if (mounted.current && version === generation.current) connect(current);
+    } catch (error) {
+      playback.current?.stop(); setNotice(error instanceof Error ? error.message : "Unable to reconnect.");
+    } finally {
+      if (version === generation.current) { busyRef.current = false; if (mounted.current) setBusy(false); }
+    }
   }
 
   async function changeSession(operation: "pause" | "resume" | "end") {
@@ -284,13 +433,20 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
     const version = generation.current;
     busyRef.current = true; setBusy(true); setNotice(null);
     if (operation !== "resume") stopMedia();
-    if (operation === "end") stopConnection();
+    if (operation !== "resume") { aiReadyRef.current = false; aiSpeakingRef.current = false; setTranscript(emptyTranscript); }
+    if (operation === "end") { stopConnection(); setTranscript(emptyTranscript); }
     try {
+      if (operation === "resume" && current.ai_consent) {
+        setAiState("connecting");
+        await prepareAiAudio();
+        if (!mounted.current || version !== generation.current) return;
+      }
       const next = decodeLiveSession(await liveRequest(csrf, { operation, id: current.id }));
       if (!mounted.current || version !== generation.current) return;
       publishSession(next);
-      if (isTerminalSession(next.status)) { stopMedia(); stopConnection(); setCounts({ ...countsRef.current }); }
+      if (isTerminalSession(next.status)) { stopMedia(); stopConnection(); setCounts({ ...countsRef.current }); setTranscript(emptyTranscript); }
     } catch (error) {
+      if (current.ai_consent && operation === "resume") { playback.current?.stop(); setAiState("paused"); }
       if (mounted.current && version === generation.current) setNotice(error instanceof Error ? error.message : "Unable to change the session.");
     } finally {
       if (version === generation.current) { busyRef.current = false; if (mounted.current) setBusy(false); }
@@ -300,6 +456,7 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
   function resetSession() {
     stopMedia(); stopConnection(); capture.current = null; playback.current = null;
     publishSession(null); setConnectionState("idle"); setNotice(null); setCameraConsent(false); setMicrophoneConsent(false); setMicUsed(false);
+    setAiConsent(false); setAiLanguage(preferredLanguage); setAiState("disconnected"); setAiModel(null); setAiNotice(null); setTranscript(emptyTranscript); setUsage(null);
     countsRef.current = { ...emptyCounts }; setCounts({ ...emptyCounts });
   }
 
@@ -318,19 +475,11 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
   }
 
   async function testAudio() {
-    if (!connection.current || connectionState !== "active" || audioBusyRef.current) return;
+    if (!connection.current || sessionRef.current?.ai_consent || connectionState !== "active" || audioBusyRef.current) return;
     audioBusyRef.current = true; setAudioBusy(true); setNotice(null);
     // Stop microphone capture while a test tone may play through the device speakers.
     capture.current?.stopMicrophone();
-    const player = playback.current ?? (playback.current = new PcmPlayback(status => {
-      if (!mounted.current) return;
-      setPlaybackStatus(status);
-      if (["Test audio played", "Audio playback unavailable", "Audio playback interrupted"].includes(status)) {
-        audioBusyRef.current = false; setAudioBusy(false);
-        if (audioTimeout.current !== null) clearTimeout(audioTimeout.current);
-        audioTimeout.current = null;
-      }
-    }));
+    const player = ensurePlayback();
     if (!await player.prepare() || !audioBusyRef.current || !connection.current?.sendControl("test_audio")) { cancelPlayback(); return; }
     audioTimeout.current = setTimeout(() => { cancelPlayback(); setNotice("The test tone did not finish. Try again to check playback."); }, 5000);
   }
@@ -344,13 +493,14 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
 
   if (terminal && session) return <section className="panel live-panel">
     <h2 data-testid="live-summary">Session summary</h2>
-    <p className="muted">Media transport session. This session does not establish a verified repair result.</p>
+    <p className="muted">{session.ai_consent ? "AI processing was requested." : "Media transport session."} Repair verification is a separate step.</p>
     <dl className="live-details">
       <div><dt>Device</dt><dd>{device ? deviceTitle(device) : "Registered device"}</dd></div>
       <div><dt>Started</dt><dd>{liveTime(session.started_at)}</dd></div>
       <div><dt>Ended</dt><dd>{liveTime(session.ended_at)}</dd></div>
       <div><dt>Duration</dt><dd>{liveDuration(session.started_at, session.ended_at)}</dd></div>
       <div><dt>Status</dt><dd>{liveStatusLabel(session.status)}</dd></div>
+      {session.ai_consent && <><div><dt>AI provider</dt><dd>OpenRouter</dd></div><div><dt>Requested model</dt><dd>{session.ai_model ?? "—"}</dd></div></>}
       <div><dt>Reason</dt><dd>{session.termination_reason?.replaceAll("_", " ") ?? "—"}</dd></div>
     </dl>
     {notice && <p className="auth-feedback" role="status">{notice}</p>}
@@ -390,7 +540,7 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
         <div className="auth-actions">
           {!session ? <button className="button button-primary" type="button" onClick={() => void startSession()} disabled={busy || online === false || !device || (!cameraConsent && !microphoneConsent)}><Play size={18} aria-hidden="true" />{busy ? "Starting session…" : "Start Live Session"}</button> : <>
             {connected && session.status !== "paused" ? <button type="button" className="button button-outline" disabled={busy} onClick={() => void changeSession("pause")}><Pause size={18} aria-hidden="true" />Pause session</button> : connected && session.status === "paused" ? <button type="button" className="button button-primary" disabled={busy} onClick={() => void changeSession("resume")}><Play size={18} aria-hidden="true" />Resume session</button> : null}
-            {(["idle", "failed", "ended"].includes(connectionState) || connectionState === "disconnected") && <button type="button" className="button button-outline" disabled={busy || online === false} onClick={reconnect}>Connect session</button>}
+            {(["idle", "failed", "ended"].includes(connectionState) || connectionState === "disconnected") && <button type="button" className="button button-outline" disabled={busy || online === false} onClick={() => void reconnect()}>Connect session</button>}
             {["connecting", "reconnecting", "disconnected"].includes(connectionState) && <button type="button" className="button button-outline" disabled={busy} onClick={() => { stopMedia(); stopConnection(); }}>Cancel reconnect</button>}
             <button type="button" className="button live-end-button" disabled={busy} onClick={() => void changeSession("end")}><Square size={17} aria-hidden="true" />End session</button>
           </>}
@@ -399,6 +549,18 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
         {connectionState === "paused" && <p className="muted">Session paused. Camera, microphone and playback are off. Enable media again after resuming.</p>}
         {["disconnected", "reconnecting", "failed"].includes(connectionState) && <p className="muted">Media capture is off. You can enable it after an authenticated connection resumes.</p>}
       </section>
+      {aiEnabled && <section className="panel live-panel" aria-labelledby="transcript-title">
+        <header className="live-heading-row"><h2 id="transcript-title">Live conversation</h2><span className="muted live-small">Current connection only</span></header>
+        {transcript.entries.length === 0 && <p className="muted">Your speech and AI responses will appear here during the conversation.</p>}
+        <p className="muted live-small">Speech transcripts can contain recognition errors. Observations and AI statements require independent verification.</p>
+        <ol className="live-transcript" role="list" data-testid="live-ai-transcript" aria-live="off">
+          {transcript.entries.map(entry => <li key={entry.id} data-speaker={entry.speaker}>
+            <header className="live-heading-row"><strong>{entry.speaker === "user" ? "You" : "Fixora AI"}</strong>{!entry.final && <span className="muted live-small">In progress</span>}</header>
+            <p lang={entry.speaker === "assistant" ? aiLanguage : undefined}>{entry.text}</p>
+          </li>)}
+        </ol>
+        <span className="live-announcement" role="status">{latestFinalTranscript && <>{latestFinalTranscript.speaker === "user" ? "You: " : "Fixora AI: "}<span lang={latestFinalTranscript.speaker === "assistant" ? aiLanguage : undefined}>{latestFinalTranscript.text}</span></>}</span>
+      </section>}
     </div>
     <aside className="stack live-sidebar">
       <section className="panel live-panel" aria-labelledby="device-title">
@@ -408,9 +570,19 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
         </select></div>
         {device && <><p>{device.manufacturer} {device.model}{device.variant ? ` · ${device.variant}` : ""}</p><Link href={`/my-devices/${device.id}`} className="button button-outline">View device passport</Link></>}
         <fieldset className="live-consent" disabled={Boolean(session) || busy}><legend>Media consent</legend>
-          <p className="muted live-small">Only enable media needed for this session. Avoid capturing people, private documents or personal information. Camera samples and microphone audio are processed transiently; raw media is not retained or sent to external AI providers in this step.</p>
-          <label className="live-check"><input type="checkbox" checked={cameraConsent} onChange={event => { setCameraConsent(event.target.checked); if (!event.target.checked) capture.current?.stopCamera(); }} />Allow camera streaming</label>
-          <label className="live-check"><input type="checkbox" checked={microphoneConsent} onChange={event => { setMicrophoneConsent(event.target.checked); if (!event.target.checked) capture.current?.stopMicrophone(); }} />Allow microphone streaming</label>
+          <p className="muted live-small" id="live-media-privacy">Only enable media needed for this session. Fixora processes camera samples and microphone audio transiently. Avoid capturing people, private documents or personal information.</p>
+          <label className="live-check" htmlFor="live-camera-consent"><input id="live-camera-consent" type="checkbox" checked={cameraConsent} aria-describedby="live-media-privacy" onChange={event => { setCameraConsent(event.target.checked); if (!event.target.checked) capture.current?.stopCamera(); }} />Allow camera streaming</label>
+          <label className="live-check" htmlFor="live-mic-consent"><input id="live-mic-consent" type="checkbox" checked={microphoneConsent} aria-describedby="live-media-privacy" onChange={event => { setMicrophoneConsent(event.target.checked); if (!event.target.checked) capture.current?.stopMicrophone(); }} />Allow microphone streaming</label>
+        </fieldset>
+        <fieldset className="live-consent" disabled={Boolean(session) || busy}><legend>AI processing (optional)</legend>
+          <p className="muted live-small" id="live-ai-privacy">With your permission, Fixora sends selected camera images, microphone audio, device context and language through OpenRouter to Google Gemini Live. Fixora keeps raw media and transcripts transiently. External data use and retention depend on the provider, routing and service tier, including free and paid services. Avoid sharing personal or sensitive details.</p>
+          <p className="live-small"><a className="live-text-link" href="https://openrouter.ai/privacy" target="_blank" rel="noreferrer">OpenRouter data collection</a> · <a className="live-text-link" href="https://aistudio.google.com/docs/terms" target="_blank" rel="noreferrer">Google terms</a></p>
+          <label className="live-check" htmlFor="live-ai-consent"><input id="live-ai-consent" data-testid="live-ai-consent" type="checkbox" checked={aiConsent} aria-describedby="live-ai-privacy" onChange={event => setAiConsent(event.target.checked)} />Allow AI processing through OpenRouter and Google</label>
+          <div className="auth-field">
+            <label htmlFor="live-ai-language">Conversation language</label>
+            <select id="live-ai-language" data-testid="live-ai-language" value={aiLanguage} disabled={!aiConsent} aria-describedby="live-ai-language-help" onChange={event => setAiLanguage(event.target.value as LiveLanguage)}><option value="en">English</option><option value="ta" lang="ta">தமிழ் (Tamil)</option><option value="si" lang="si">සිංහල (Sinhala)</option></select>
+            <p id="live-ai-language-help" className="muted live-small">Uses your preferred language by default. This model is optimized for English. Tamil and Sinhala quality is still unverified.</p>
+          </div>
         </fieldset>
       </section>
       <section className="panel live-panel" aria-labelledby="connection-title"><h2 id="connection-title">Connection</h2>
@@ -422,11 +594,20 @@ export function LiveSessionPanel({ devices, initialDeviceId, initialSession, csr
           <div><dt>Reported dropped packets</dt><dd>{counts.dropped}</dd></div><div><dt>Audio discontinuities</dt><dd>{counts.discontinuities}</dd></div>
         </dl>
       </section>
-      <section className="panel live-panel" aria-labelledby="guidance-title"><h2 id="guidance-title">Guidance and audio</h2><p className="muted">AI voice guidance, transcription, visual explanations and repair verification are planned. No diagnosis or repair progress is produced in this media foundation.</p>
+      {aiEnabled ? <section className="panel live-panel" aria-labelledby="guidance-title"><h2 id="guidance-title">AI guidance and audio</h2>
+        <div className="live-heading-row"><h3>OpenRouter · Google Gemini Live</h3><span data-testid="live-ai-status" role="status" className="live-status-tag" data-active={["ready", "listening", "processing", "speaking"].includes(aiState)}>{session ? aiLabels[aiState] : "Waiting for session"}</span></div>
+        {aiModel && <p className="muted live-small">{aiModel}</p>}
+        <p className="muted live-small">AI responses are checked before audio playback. Use the conversation for symptom collection and visual observations. Seek qualified help for hazardous repairs.</p>
+        <div role="status">{aiNotice && <p className="auth-feedback">{aiNotice}</p>}</div>
+        <div className="live-heading-row"><h3>AI voice</h3><span data-testid="live-playback" role="status" className="muted">{playbackStatus}</span></div>
+        <p className="muted live-small">24 kHz playback. Keep the microphone enabled to speak or interrupt. Use headphones if available.</p>
+        <div className="auth-actions"><button type="button" className="button button-outline" disabled={connectionState !== "active" || busy || !session?.ai_consent || ["Ready for AI audio", "Playing AI audio"].includes(playbackStatus)} onClick={() => void prepareAiAudio()}><Volume2 size={17} aria-hidden="true" />Enable AI audio</button><button type="button" className="button button-outline" disabled={playbackStatus === "Audio off"} onClick={cancelPlayback}>Stop playback</button></div>
+        {usage && <dl className="live-details"><div><dt>AI tokens reported</dt><dd>{usage.total_tokens.toLocaleString()}</dd></div>{usage.estimated_cost_usd !== undefined && <div><dt>Estimated AI cost (USD)</dt><dd>{usage.estimated_cost_usd.toFixed(4)}</dd></div>}</dl>}
+      </section> : <section className="panel live-panel" aria-labelledby="guidance-title"><h2 id="guidance-title">Guidance and audio</h2><p className="muted">Media transport mode. Enable optional AI processing before starting a session for voice conversation and visual observations.</p>
         <div className="live-heading-row"><h3>Development test audio</h3><span data-testid="live-playback" role="status" className="muted">{playbackStatus}</span></div>
         <p className="muted live-small">A known test tone validates inbound audio playback. Microphone capture stops before tone playback.</p>
         <div className="auth-actions"><button type="button" className="button button-outline" disabled={connectionState !== "active" || audioBusy || busy} onClick={() => void testAudio()}><Volume2 size={17} aria-hidden="true" />Play test audio</button><button type="button" className="button button-outline" disabled={playbackStatus === "Audio off" && !audioBusy} onClick={cancelPlayback}>Stop playback</button></div>
-      </section>
+      </section>}
     </aside>
   </div>;
 }

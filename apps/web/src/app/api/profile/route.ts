@@ -28,5 +28,5 @@ export async function POST(request: Request) {
   if (result.kind === "unauthorized" || result.kind === "forbidden") {
     return localRedirect("/login", { reason: result.kind === "unauthorized" ? "expired" : "forbidden", returnTo: "/profile" });
   }
-  return localRedirect("/profile", { result: result.kind });
+  return localRedirect("/profile", { result: result.kind === "rate-limited" ? "unavailable" : result.kind });
 }

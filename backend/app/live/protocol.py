@@ -12,6 +12,9 @@ VERSION = 1
 AUDIO_INPUT = 1
 IMAGE_INPUT = 2
 AUDIO_OUTPUT = 3
+AI_AUDIO_OUTPUT = 4
+MIN_AI_AUDIO_BYTES = 960
+MAX_AI_AUDIO_BYTES = 4800
 MIN_AUDIO_BYTES = 640
 MAX_AUDIO_BYTES = 3200
 MAX_IMAGE_BYTES = 192 * 1024
@@ -40,7 +43,7 @@ class ProtocolError(ValueError):
 
 @dataclass(frozen=True)
 class MediaPacket:
-    kind: Literal[1, 2, 3]
+    kind: Literal[1, 2, 3, 4]
     sequence: int
     captured_at_ms: float
     width: int
@@ -144,10 +147,16 @@ def parse_packet(data: bytes, *, now_ms: float | None = None) -> MediaPacket:
     return MediaPacket(kind, seq, captured, width, height, payload)
 
 
-def encode_audio_output(sequence: int, pcm: bytes) -> bytes:
-    if not MIN_AUDIO_BYTES <= len(pcm) <= MAX_AUDIO_BYTES or len(pcm) % 2:
+def encode_audio_output(sequence: int, pcm: bytes, kind: int = AUDIO_OUTPUT) -> bytes:
+    if kind == AI_AUDIO_OUTPUT:
+        minimum, maximum = MIN_AI_AUDIO_BYTES, MAX_AI_AUDIO_BYTES
+    elif kind == AUDIO_OUTPUT:
+        minimum, maximum = MIN_AUDIO_BYTES, MAX_AUDIO_BYTES
+    else:
+        raise ValueError("Invalid output media kind")
+    if not minimum <= len(pcm) <= maximum or len(pcm) % 2:
         raise ValueError("Invalid PCM output format")
-    return HEADER.pack(VERSION, AUDIO_OUTPUT, sequence, time() * 1000, 0, 0) + pcm
+    return HEADER.pack(VERSION, kind, sequence, time() * 1000, 0, 0) + pcm
 
 
 def test_tone() -> tuple[bytes, ...]:

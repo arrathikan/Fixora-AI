@@ -13,7 +13,7 @@ import { getLiveSession, liveConfig } from "../../lib/live-server";
 export const metadata: Metadata = { title: "Live Repair" };
 
 export default async function LiveRepairPage({ searchParams }: { searchParams: Promise<{ device?: string; session?: string; offset?: string }> }) {
-  const { csrf } = await requireProfile("/live-repair");
+  const { csrf, profile } = await requireProfile("/live-repair");
   const query = await searchParams;
   const offset = readOffset(query.offset);
   const existing = isUuid(query.session) ? await getLiveSession(query.session) : null;
@@ -36,8 +36,8 @@ export default async function LiveRepairPage({ searchParams }: { searchParams: P
     items.unshift(result.data);
   }
   return <div className="page-content">
-    <PageHeading title="Fixora Live" description="Create a private media session for your registered device. Camera samples, microphone audio and test playback use the authenticated live connection." />
-    <LiveSessionPanel key={`${session?.id ?? "new"}:${selected ?? "choose"}:${offset}`} devices={items} initialDeviceId={selected} initialSession={session} csrf={csrf} {...liveConfig()} />
+    <PageHeading title="Fixora Live" description="Create an authenticated live session for your registered device. Opt in separately to AI voice conversation and visual observations." />
+    <LiveSessionPanel key={`${session?.id ?? "new"}:${selected ?? "choose"}:${offset}`} devices={items} initialDeviceId={selected} initialSession={session} preferredLanguage={profile.preferred_language} csrf={csrf} {...liveConfig()} />
     {!session && <Pagination path="/live-repair" {...devices.data} />}
   </div>;
 }

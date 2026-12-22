@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import ASGIApp
+from websockets.asyncio.client import connect
 
 from app.api.devices import router as devices_router
 from app.api.live import router as live_router
@@ -39,6 +40,7 @@ def create_app(
     database_settings: DatabaseSettings | None = None,
     *,
     jwks_transport: httpx.AsyncBaseTransport | None = None,
+    openrouter_connector=connect,
 ) -> ASGIApp:
     settings = settings or Settings()
     configure_logging(settings.log_level)
@@ -51,7 +53,9 @@ def create_app(
         api.state.auth_ip_limiter = RateLimiter(settings.auth_ip_rate_limit_per_minute)
         api.state.auth_user_limiter = RateLimiter(settings.auth_rate_limit_per_minute)
         api.state.live_runtime = LiveRuntime(
-            settings.live_max_connections, settings.live_ticket_seconds
+            settings.live_max_connections,
+            settings.live_ticket_seconds,
+            settings.gemini_live_max_connections,
         )
         reaper = asyncio.create_task(reap_live_sessions(database, settings)) if database else None
         try:
@@ -76,6 +80,7 @@ def create_app(
         responses={500: {"model": ErrorResponse, "description": "Internal application error"}},
     )
     api.state.settings = settings
+    api.state.openrouter_connector = openrouter_connector
     register_exception_handlers(api)
     api.include_router(root_router)
     api.include_router(v1_router)

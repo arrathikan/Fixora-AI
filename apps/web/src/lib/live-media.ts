@@ -1,4 +1,4 @@
-import { AUDIO_SAMPLE_RATE, MAX_AUDIO_BYTES, MIN_AUDIO_BYTES } from "@fixora/shared/live";
+import { AI_AUDIO_SAMPLE_RATE, AUDIO_SAMPLE_RATE, MAX_AI_AUDIO_BYTES, MAX_AUDIO_BYTES, MIN_AI_AUDIO_BYTES, MIN_AUDIO_BYTES, type LiveAudioSampleRate } from "@fixora/shared/live";
 
 export type MediaState = "off" | "requesting" | "on" | "denied" | "unavailable";
 type CaptureOptions = {
@@ -204,11 +204,17 @@ export class PcmPlayback {
   private generation = 0;
   private readonly onStatus: (status: string) => void;
   private idle: ReturnType<typeof setTimeout> | null = null;
+  private mode: "test" | "ai" = "test";
 
   constructor(onStatus: (status: string) => void) { this.onStatus = onStatus; }
 
-  async prepare() {
+  isPrepared(mode: "test" | "ai") {
+    return this.mode === mode && this.context?.state === "running";
+  }
+
+  async prepare(mode: "test" | "ai" = "test") {
     this.stop();
+    this.mode = mode;
     const version = this.generation;
     try {
       const context = new AudioContext();
@@ -218,7 +224,7 @@ export class PcmPlayback {
       context.onstatechange = () => {
         if (version === this.generation && context.state !== "running") { this.stop(); this.onStatus("Audio playback interrupted"); }
       };
-      this.onStatus("Waiting for test audio");
+      this.onStatus(mode === "ai" ? "Ready for AI audio" : "Waiting for test audio");
       return true;
     } catch {
       if (version === this.generation) { this.stop(); this.onStatus("Audio playback unavailable"); }
@@ -226,15 +232,18 @@ export class PcmPlayback {
     }
   }
 
-  enqueue(bytes: Uint8Array) {
+  enqueue(bytes: Uint8Array, sampleRate: LiveAudioSampleRate = AUDIO_SAMPLE_RATE) {
     const context = this.context;
-    if (!context || context.state !== "running" || bytes.byteLength < MIN_AUDIO_BYTES || bytes.byteLength % 2 !== 0 || bytes.byteLength > MAX_AUDIO_BYTES) return;
+    const ai = this.mode === "ai";
+    const minimum = ai ? MIN_AI_AUDIO_BYTES : MIN_AUDIO_BYTES;
+    const maximum = ai ? MAX_AI_AUDIO_BYTES : MAX_AUDIO_BYTES;
+    if (!context || context.state !== "running" || sampleRate !== (ai ? AI_AUDIO_SAMPLE_RATE : AUDIO_SAMPLE_RATE) || bytes.byteLength < minimum || bytes.byteLength % 2 !== 0 || bytes.byteLength > maximum) return false;
     const start = Math.max(context.currentTime + 0.02, this.nextAt);
-    if (start - context.currentTime > 0.75) return;
+    if (start - context.currentTime > (ai ? 2 : 0.75)) return false;
     if (this.idle !== null) clearTimeout(this.idle);
     this.idle = null;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const buffer = context.createBuffer(1, bytes.byteLength / 2, AUDIO_SAMPLE_RATE);
+    const buffer = context.createBuffer(1, bytes.byteLength / 2, sampleRate);
     const data = buffer.getChannelData(0);
     for (let index = 0; index < data.length; index++) data[index] = view.getInt16(index * 2, true) / 32768;
     const source = context.createBufferSource();
@@ -246,16 +255,16 @@ export class PcmPlayback {
       source.disconnect();
       if (this.sources.size === 0 && this.context === context) this.idle = setTimeout(() => {
         this.idle = null;
-        if (this.sources.size === 0 && this.context === context) this.onStatus("Test audio played");
+        if (this.sources.size === 0 && this.context === context) this.onStatus(ai ? "Ready for AI audio" : "Test audio played");
       }, 150);
     };
     source.start(start);
     this.nextAt = start + buffer.duration;
-    this.onStatus("Playing test audio");
+    this.onStatus(ai ? "Playing AI audio" : "Playing test audio");
+    return true;
   }
 
-  stop() {
-    this.generation += 1;
+  private clearSources() {
     if (this.idle !== null) clearTimeout(this.idle);
     this.idle = null;
     for (const source of this.sources) {
@@ -264,9 +273,20 @@ export class PcmPlayback {
       source.disconnect();
     }
     this.sources.clear();
+    this.nextAt = 0;
+  }
+
+  /** Interrupt a response without losing the user-activated playback context. */
+  clear() {
+    this.clearSources();
+    if (this.context?.state === "running") this.onStatus(this.mode === "ai" ? "Ready for AI audio" : "Waiting for test audio");
+  }
+
+  stop() {
+    this.generation += 1;
+    this.clearSources();
     const context = this.context;
     this.context = undefined;
-    this.nextAt = 0;
     if (context) { context.onstatechange = null; if (context.state !== "closed") void context.close().catch(() => {}); }
     this.onStatus("Audio off");
   }
