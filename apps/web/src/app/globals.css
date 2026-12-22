@@ -172,6 +172,11 @@ button:disabled { opacity: .62; }
 .live-consent legend { font-weight: var(--type-bold); }
 .live-check { display: flex; align-items: center; gap: var(--space-sm); min-block-size: var(--control-target); font-weight: var(--type-semibold); cursor: pointer; }
 .live-check input { flex: none; inline-size: 1.1rem; block-size: 1.1rem; accent-color: var(--fx-primary); }
+.live-transcript { display: grid; gap: var(--space-sm); list-style: none; padding: 0; margin: 0; }
+.live-transcript li { display: grid; gap: var(--space-xs); padding: var(--space-md); border-radius: var(--radius-md); background: var(--fx-subtle); }
+.live-transcript li[data-speaker="assistant"] { border-inline-start: .2rem solid var(--fx-primary); }
+.live-transcript li p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-announcement { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .live-details { display: grid; gap: var(--space-sm); }
 .live-details div { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-sm); padding-block: .35rem; border-block-end: 1px solid var(--fx-border); }
 .live-details dt { color: var(--fx-muted); font-size: var(--type-small); }

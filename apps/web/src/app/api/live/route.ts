@@ -16,6 +16,7 @@ function resultResponse(result: BackendResult<unknown>) {
     validation: [422, "Check the live session options."],
     "not-found": [404, "The requested live session or device is unavailable."],
     conflict: [409, "An existing session may need to be ended first. Check Repair History."],
+    "rate-limited": [429, "The live session reached a usage or rate limit. Try again later."],
     unavailable: [503, "The live session service is temporarily unavailable."],
   } as const;
   const [status, error] = details[result.kind];

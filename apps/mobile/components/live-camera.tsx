@@ -3,6 +3,8 @@ import { StyleSheet, View } from "react-native";
 import { Camera, HybridFrameConverter, useCameraDevice, useFrameOutput } from "react-native-vision-camera";
 import { createSynchronizable, scheduleOnRN } from "react-native-worklets";
 
+const sampleIntervalMs = Math.max(1000, Math.min(10000, Number(process.env.EXPO_PUBLIC_LIVE_SAMPLE_INTERVAL_MS) || 1000));
+
 export function LiveCamera({ facing, sending, sample, failed, ready }: {
   facing: "front" | "back"; sending: boolean;
   sample(bytes: Uint8Array, width: number, height: number, capturedAt: number): void;
@@ -24,7 +26,7 @@ export function LiveCamera({ facing, sending, sample, failed, ready }: {
       "worklet";
       try {
         const now = Date.now();
-        if (!enabled.getBlocking() || now - last.getBlocking() < 1000 || pending.getBlocking()) return;
+        if (!enabled.getBlocking() || now - last.getBlocking() < sampleIntervalMs || pending.getBlocking()) return;
         last.setBlocking(now); pending.setBlocking(true);
         // The negotiated output can differ by device. Reject oversized native
         // buffers rather than copying full-resolution frames to JS.

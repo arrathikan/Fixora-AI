@@ -50,8 +50,9 @@ export function pcmLevel(samples: Float32Array) {
   return Math.min(1, Math.sqrt(energy / samples.length));
 }
 
-export function decodePcmSamples(bytes: Uint8Array) {
-  if (bytes.length < 640 || bytes.length > 3200 || bytes.length % 2 !== 0) throw new Error("Invalid live audio frame.");
+export function decodePcmSamples(bytes: Uint8Array, sampleRate: 16_000 | 24_000 = 16_000) {
+  if (sampleRate !== 16_000 && sampleRate !== 24_000) throw new Error("Unsupported live audio sample rate.");
+  if (bytes.length < sampleRate * .04 || bytes.length > sampleRate * .2 || bytes.length % 2 !== 0) throw new Error("Invalid live audio frame.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const samples = new Float32Array(bytes.length / 2);
   for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(2 * i, true) / 32768;

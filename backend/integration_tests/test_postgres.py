@@ -93,14 +93,34 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
     from websockets.exceptions import ConnectionClosed
 
     from app.live.protocol import HEADER, MAX_MESSAGE_BYTES
+    from tests.live_ai_test_server import FIXTURE_KEY, INPUT_TEXT, OUTPUT_TEXT, fixture_connector
     from tests.oidc_helpers import ISSUER, KeycloakKeys, SigningIdentity
     from tests.test_live import PIXEL, packet
 
     runtime, _ = credentials
     key = SigningIdentity.create("live-test-key")
-    settings = Settings(_env_file=None, env="test", oidc_issuer=ISSUER, live_ticket_seconds=5)
+    settings = Settings(
+        _env_file=None,
+        env="test",
+        oidc_issuer=ISSUER,
+        live_ticket_seconds=5,
+        gemini_live_enabled=True,
+        openrouter_api_key=FIXTURE_KEY,
+        gemini_live_max_seconds=60,
+        gemini_live_daily_seconds=60,
+    )
+    provider_sockets = []
+
+    async def controlled_connector(url, **options):
+        fixture = await fixture_connector(url, **options)
+        provider_sockets.append(fixture)
+        return fixture
+
     app = create_app(
-        settings, database_settings=runtime, jwks_transport=KeycloakKeys([key]).transport()
+        settings,
+        database_settings=runtime,
+        jwks_transport=KeycloakKeys([key]).transport(),
+        openrouter_connector=controlled_connector,
     )
     owner = {"Authorization": "Bearer " + key.token(sub="live-owner")}
     other = {"Authorization": "Bearer " + key.token(sub="live-other")}
@@ -160,6 +180,7 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
                     "category": "monitor",
                     "manufacturer": "Synthetic",
                     "model": "Live fixture",
+                    "nickname": "Private fixture nickname",
                 },
             )
             assert response.status_code == 201
@@ -300,7 +321,10 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
             listener.bind((host, port))
             listener.listen()
             restarted_app = create_app(
-                settings, database_settings=runtime, jwks_transport=KeycloakKeys([key]).transport()
+                settings,
+                database_settings=runtime,
+                jwks_transport=KeycloakKeys([key]).transport(),
+                openrouter_connector=controlled_connector,
             )
             server = uvicorn.Server(
                 uvicorn.Config(
@@ -368,6 +392,97 @@ async def test_live_media_websocket_lifecycle(credentials, migrated, database):
                 assert exc.value.rcvd.code == 4401
             await wait_status(client, short_path, "disconnected")
             assert (await client.post(short_path + "/end", headers=owner)).status_code == 200
+
+            # AI is an explicit opt-in. All preceding media sessions were local only.
+            assert not provider_sockets
+            history = await client.post(
+                f"{devices}/{device_id}/passport/records",
+                headers=owner,
+                json={
+                    "kind": "maintenance",
+                    "title": "Private fixture title",
+                    "notes": "Private fixture notes",
+                    "occurred_on": "2025-01-01",
+                },
+            )
+            assert history.status_code == 201
+            ai_data = {**data, "ai_consent": True, "ai_language": "en"}
+            assert (await client.post(base, headers=other, json=ai_data)).status_code == 404
+            ai_created = (await client.post(base, headers=owner, json=ai_data)).json()["data"]
+            assert ai_created["ai_provider"] == "openrouter" and ai_created["ai_consent"]
+            ai_path = f"{base}/{ai_created['id']}"
+            ai_ticket = (await client.post(ai_path + "/connection-ticket", headers=owner)).json()[
+                "data"
+            ]["ticket"]
+            assert (
+                await client.post(ai_path + "/connection-ticket", headers=other)
+            ).status_code == 404
+
+            async def verify_ai_turn(ws, sequence, expected_total):
+                await send_control(ws, "camera_enabled")
+                await send_control(ws, "microphone_enabled")
+                await ws.send(packet(sequence=sequence))
+                await ws.send(packet(2, sequence, PIXEL, 1, 1))
+                transcript, output, pcm_bytes, usage, acknowledged = "", "", 0, None, set()
+                async with asyncio.timeout(5):
+                    while True:
+                        frame = await ws.recv()
+                        if isinstance(frame, bytes):
+                            assert (
+                                output == OUTPUT_TEXT
+                            )  # Safety gate releases transcript before PCM.
+                            assert HEADER.unpack_from(frame)[:2] == (1, 4)
+                            pcm_bytes += len(frame) - HEADER.size
+                            continue
+                        event = json.loads(frame)
+                        if event["type"] == "input_transcription":
+                            transcript += event["text"]
+                        elif event["type"] == "output_transcription":
+                            output += event["text"]
+                        elif event["type"] == "usage_update":
+                            usage = event
+                        elif event["type"] == "media_acknowledgement" and not event["dropped"]:
+                            acknowledged.add(event["media"])
+                        elif event["type"] == "turn_completed":
+                            break
+                assert transcript == INPUT_TEXT and output == OUTPUT_TEXT
+                assert pcm_bytes == 48_000 and acknowledged == {"audio", "image"}
+                assert usage["total_tokens"] == expected_total and usage["estimated_cost_usd"] >= 0
+                assert (await receive_json(ws))["state"] == "listening"
+
+            async with connect(uri.replace(session_id, ai_created["id"]), origin=origin) as ws:
+                await send_control(ws, "authenticate", ticket=ai_ticket)
+                assert (await receive_json(ws))["type"] == "session_ready"
+                ready = await receive_json(ws)
+                assert ready["type"] == "ai_ready" and ready["context_reset"] is False
+                prompt = provider_sockets[0].instructions
+                assert (
+                    "Live fixture" in prompt and "maintenance" in prompt and "2025-01-01" in prompt
+                )
+                assert "Private fixture" not in prompt and device_id not in prompt
+                await verify_ai_turn(ws, 0, 18)
+                await send_control(ws, "pause")
+                assert (await receive_json(ws))["reason"] == "paused"
+                assert (await receive_json(ws))["status"] == "paused"
+                assert provider_sockets[0].closed
+                await ws.send(packet(sequence=1))
+                assert (await receive_json(ws))["dropped"]
+                await send_control(ws, "resume")
+                assert (await receive_json(ws))["status"] == "active"
+                ready = await receive_json(ws)
+                assert ready["type"] == "ai_ready" and ready["context_reset"] is True
+                await verify_ai_turn(ws, 2, 36)
+                provider_sockets[1].emit("error", error={"code": "idle_timeout"})
+                assert (await receive_json(ws))["code"] == "provider_timeout"
+                assert (await receive_json(ws))["reason"] == "provider_timeout"
+                assert provider_sockets[1].closed
+                await send_control(ws, "heartbeat")
+                assert (await receive_json(ws))["type"] == "heartbeat"
+                ended = (await client.post(ai_path + "/end", headers=owner)).json()["data"]
+                assert ended["ai_connections"] == 2 and ended["ai_total_tokens"] == 36
+                assert (await receive_json(ws))["type"] == "session_end"
+            assert (await client.post(base, headers=owner, json=ai_data)).status_code == 429
+            assert len(provider_sockets) == 2
 
             disable_session = (await client.post(base, headers=owner, json=data)).json()["data"][
                 "id"
@@ -581,7 +696,7 @@ def test_migration_upgrade_downgrade_and_reupgrade(credentials, migrated):
         finally:
             await database.close()
 
-    asyncio.run(check_state("0004", True))
+    asyncio.run(check_state("0005", True))
     try:
         command.downgrade(migrated, "0003")
         asyncio.run(check_state("0003", True))
@@ -593,7 +708,7 @@ def test_migration_upgrade_downgrade_and_reupgrade(credentials, migrated):
         asyncio.run(check_state(None, False))
     finally:
         command.upgrade(migrated, "head")
-    asyncio.run(check_state("0004", True))
+    asyncio.run(check_state("0005", True))
 
 
 @pytest.mark.anyio

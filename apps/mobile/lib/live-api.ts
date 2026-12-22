@@ -22,6 +22,9 @@ export function createLiveApi(request: Request) {
     async create(body: LiveSessionCreate) {
       const result = decodeLiveSession(await request(root, { method: "POST", body }));
       if (result.device_id !== body.device_id) throw new AuthError("The live service returned a different device.");
+      if (Boolean(result.ai_consent) !== Boolean(body.ai_consent) || (body.ai_consent && body.ai_language && result.ai_language !== body.ai_language)) {
+        throw new AuthError("The live service returned different AI consent or language settings.");
+      }
       return result;
     },
     async list(offset = 0, deviceId?: string) {

@@ -1,6 +1,6 @@
 # Fixora Live media streaming
 
-Step 6 builds a transport session associated with an owned device. It provides permission-controlled camera and microphone capture, sampled frames, audio input, a server-generated test tone and session metadata. The development transport consumes media transiently. Approved repair guidance and multimodal AI are later stages.
+Step 6 builds a transport session associated with an owned device. It provides permission-controlled camera and microphone capture, sampled frames, audio input, a server-generated test tone and session metadata. The development transport consumes media transiently. Step 7 extends this transport for optional checked multimodal conversation. See [multimodal AI](MULTIMODAL_AI.md).
 
 ## Architecture
 
@@ -181,4 +181,4 @@ The original Step 6 npm installation succeeded. npm audit reported three moderat
 | Network interruption | Reconnect obtains a fresh ticket while the server session remains valid. Restore capture only through permitted controls. |
 | Native module missing | Rebuild the Expo development client after dependency or native permission changes. |
 
-Step 7 can connect an approved multimodal provider by implementing `MediaAdapter` in `backend/app/live/adapter.py`. The interface starts and closes a provider session, consumes typed input media, streams output events, and cancels outstanding responses. The gateway handles input and output in separate tasks and frames `AudioOutput` events for the existing clients. Additional provider event types can be introduced when their consumer and safety behavior are defined. The application will mediate guidance, safety and procedure eligibility before delivering future actionable results.
+Step 7 connects OpenRouter Gemini Live through the existing authorized media gateway with separate consent and provider lifecycle controls. [Multimodal AI integration](MULTIMODAL_AI.md) describes the checked conversation and configuration.

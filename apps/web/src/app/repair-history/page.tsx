@@ -23,7 +23,7 @@ export default async function RepairHistoryPage({ searchParams }: { searchParams
     return [id, device.kind === "ok" ? deviceTitle(device.data) : "Registered device passport"] as const;
   }));
   return <div className="page-content">
-    <PageHeading title="Repair History" description="Review your live media session metadata. Verified repairs and AI diagnosis will arrive in later stages." />
+    <PageHeading title="Repair History" description="Review your transport and AI-enabled live session metadata. Verified diagnosis and repair records will arrive in later stages." />
     <section className="stack"><h2>Live media sessions</h2>
       <p className="muted">A completed transport session does not record a successful repair. Owner-reported observations remain in My Devices.</p>
       {result.kind === "ok" ? <><LiveHistory sessions={items} deviceNames={Object.fromEntries(entries)} /><Pagination path="/repair-history" {...result.data} /></> : <p role="alert" className="auth-feedback">Live sessions could not be loaded. <Link href="/repair-history">Try again</Link>.</p>}

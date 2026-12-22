@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chromium, webkit } from "playwright";
 import { exerciseBrowserLive, exerciseNativeProtocol } from "./live.e2e.mjs";
+import { exerciseBrowserAi } from "./live-ai.e2e.mjs";
 
 const web = process.env.FIXORA_WEB_ORIGIN;
 const issuer = process.env.FIXORA_OIDC_ISSUER;
@@ -273,13 +274,26 @@ try {
 
   stage = "browser live camera and microphone transport with synthetic media";
   let liveTokens = initialNativeTokens;
-  await exerciseBrowserLive({ page, web, deviceId, apiRequest, getToken: async () => {
+  const getLiveToken = async () => {
     if (claims(liveTokens.access_token).exp > Math.floor(Date.now() / 1000) + 15) return liveTokens.access_token;
     const refresh = await tokenRequest({ grant_type: "refresh_token", client_id: "fixora-mobile", refresh_token: liveTokens.refresh_token });
     assert.equal(refresh.status, 200);
     liveTokens = await refresh.json();
     return liveTokens.access_token;
-  } });
+  };
+  await exerciseBrowserLive({ page, web, deviceId, apiRequest, getToken: getLiveToken });
+
+  if (process.env.FIXORA_AI_E2E === "true") {
+    stage = "browser OpenRouter integration with controlled provider fixture";
+    const aiContext = await browser.newContext();
+    try {
+      const aiPage = await aiContext.newPage();
+      await startWebFlow(aiPage, "Sign in");
+      await loginForm(aiPage, password);
+      await webLocation(aiPage, "/dashboard");
+      await exerciseBrowserAi({ page: aiPage, web, deviceId, apiRequest, getToken: getLiveToken });
+    } finally { await aiContext.close(); }
+  }
 
   if (process.env.FIXORA_QA_WEBKIT === "true") {
     stage = "WebKit authenticated live preparation";

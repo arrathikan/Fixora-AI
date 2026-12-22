@@ -167,6 +167,10 @@ test("backend sends server-side bearer access token, checks identity, and treats
     fetcher: async () => new Response("", { status: 401 }),
   });
   assert.equal(unauthorized.kind, "unauthorized");
+  const limited = await requestProfile(sampleTokens, {
+    fetcher: async () => new Response("", { status: 429 }),
+  });
+  assert.equal(limited.kind, "rate-limited");
   assert.equal(envelopeProfile({ data: { ...profile, preferred_language: "unknown" }, error: null }), null);
 });
 

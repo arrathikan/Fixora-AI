@@ -1,4 +1,4 @@
-"""Provider boundary. The Step 6 adapter consumes data in memory and returns no guidance."""
+"""Live provider boundary and local media-transport adapter."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -23,6 +23,24 @@ class MediaAdapter(Protocol):
     async def request_test_audio(self) -> bool: ...
 
     async def cancel(self) -> None: ...
+
+    async def close(self) -> None: ...
+
+
+class LiveAIProvider(Protocol):
+    """Provider-independent lifecycle for checked multimodal responses."""
+
+    ready: bool
+    closed: bool
+    totals: list[int]
+
+    async def start(self) -> None: ...
+
+    async def activate(self) -> None: ...
+
+    async def consume(self, packet: MediaPacket) -> bool: ...
+
+    async def fail(self, code: str) -> None: ...
 
     async def close(self) -> None: ...
 

@@ -9,6 +9,7 @@ export type BackendResult<T> =
   | { kind: "validation" }
   | { kind: "not-found" }
   | { kind: "conflict" }
+  | { kind: "rate-limited" }
   | { kind: "unavailable" };
 
 type BackendOptions = { patch?: ProfileUpdate; body?: object; method?: "GET" | "POST" | "PATCH" | "DELETE"; fetcher?: typeof fetch };
@@ -43,6 +44,7 @@ export async function requestBackend<T>(
     if (response.status === 422) return { kind: "validation" };
     if (response.status === 404) return { kind: "not-found" };
     if (response.status === 409) return { kind: "conflict" };
+    if (response.status === 429) return { kind: "rate-limited" };
     if (!response.ok) return { kind: "unavailable" };
 
     const data = decode(response.status === 204 ? undefined : await response.json());

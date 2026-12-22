@@ -22,6 +22,13 @@ All client controls are JSON objects containing `v: 1` and a `type`. The first m
 | `heartbeat` | Connection heartbeat |
 | `error` | Fixed diagnostic `code` |
 | `session_end` | Terminal `status` and session identity |
+| `ai_ready` | `model`, `language`, `context_reset` when the provider connection is ready |
+| `ai_unavailable`, `provider_error` | Fixed diagnostic `code` |
+| `ai_status` | `state` (`listening`, `processing`, `speaking`) |
+| `input_transcription`, `output_transcription` | Bounded `text` and `final` flag. Input captions may be incremental. Output is a complete checked transcript. |
+| `ai_interrupted`, `turn_completed` | Cancel pending audio or mark completion of a response |
+| `ai_session_ended` | Fixed `reason` |
+| `usage_update` | Provider-reported cumulative `input_tokens`, `output_tokens`, `total_tokens`, and optional `estimated_cost_usd` |
 
 Clients wait for `session_ready` before sending media. Controls do not upload any media data. Sender state is reset on a new socket so media sequence numbers are local to a connection. Control messages are bounded to 1,024 characters by the gateway. Structured errors contain no raw payloads or credentials.
 
@@ -32,7 +39,7 @@ Each media message contains one 18-byte network-order header followed by the med
 | Byte offset | Size | Data |
 | --- | --- | --- |
 | 0 | 1 | Protocol version (`1`) |
-| 1 | 1 | Kind (`1` audio input, `2` image input, `3` audio output) |
+| 1 | 1 | Kind (`1` audio input, `2` image input, `3` test audio output, `4` AI audio output) |
 | 2 | 4 | Unsigned sequence |
 | 6 | 8 | Float64 capture timestamp in milliseconds since Unix epoch |
 | 14 | 2 | Width in pixels, zero for audio |
@@ -41,8 +48,7 @@ Each media message contains one 18-byte network-order header followed by the med
 
 ### PCM audio
 
-- One channel at 16,000 samples per second, signed 16-bit little-endian PCM.
-- Input and output payloads range from 640 to 3,200 bytes in even lengths (20–100 ms).
+- One channel, signed 16-bit little-endian PCM. Kind 1 input and kind 3 test audio are 16,000 samples per second, with payloads from 640 to 3,200 bytes (20–100 ms). Kind 4 AI output is 24,000 samples per second, with payloads from 960 to 4,800 bytes (20–100 ms). All payload lengths are even.
 - Clients encode actual microphone buffers. Dropped or discontinuous chunks are identified by sequence and reported by protocol acknowledgements. Clients do not replay stale input.
 
 ### Sampled image frames
@@ -79,3 +85,5 @@ The maximum binary WebSocket message is 18 + 196,608 bytes. Inputs outside suppo
 The development audio source emits ten 20 ms chunks (200 ms total). The adapter output stream is independent of its input worker and feeds the same versioned binary audio output framing through a bounded queue. Pause and termination cancel pending output.
 
 See [live streaming architecture and configuration](LIVE_MEDIA_STREAMING.md) for lifecycles, privacy, client setup and testing.
+
+The optional AI connection and safety boundary are described in [multimodal AI](MULTIMODAL_AI.md). Clients accept kind 4 output only after `ai_ready` during an active session.

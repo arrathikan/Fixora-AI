@@ -12,7 +12,7 @@ The project aims to make low-risk troubleshooting easier for device owners, give
 
 | Module | Intended capability | Delivery |
 | --- | --- | --- |
-| Fixora Live | Real-time camera and two-way voice guidance | Step 6 media transport and test audio. AI guidance planned |
+| Fixora Live | Real-time camera and two-way voice guidance | Media transport and optional Step 7 checked Gemini Live conversation through OpenRouter |
 | Fixora Vision | Component highlighting and visual explanations | Planned MVP for 2D overlays. AR later |
 | Fixora Diagnose | Multimodal symptom triage and fault diagnosis | Planned MVP for supported workflow selection. Broader diagnosis later |
 | Fixora Verify | Evidence-based repair step verification | Planned MVP for observable steps |
@@ -82,7 +82,7 @@ CONTRIBUTING.md  README.md  SECURITY.md
 
 **Step 6 adds Fixora Live media transport.** Authenticated owners can select registered devices and use consented camera and microphone streams, session controls, test audio and stored session metadata. Step 5 device passports and the underlying authentication and database infrastructure remain in use. Physical Android and iOS validation is pending.
 
-The [20-stage roadmap](docs/ROADMAP.md) next adds multimodal provider integration, followed by manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
+**Step 7 adds optional multimodal AI conversation through OpenRouter.** See the [configuration and validation guide](docs/MULTIMODAL_AI.md) for model access, local setup, safety restrictions and provider data handling. The [20-stage roadmap](docs/ROADMAP.md) follows with manual retrieval and verified guidance. Optional research and ecosystem features follow separate development tracks. Public release depends on the MVP safety, privacy, reliability and evaluation gates.
 
 - [Project vision](docs/PROJECT_VISION.md)
 - [Software requirements specification](docs/SRS.md)
@@ -91,6 +91,7 @@ The [20-stage roadmap](docs/ROADMAP.md) next adds multimodal provider integratio
 - [Device registration and digital passport](docs/DEVICE_PASSPORT.md)
 - [Live media streaming](docs/LIVE_MEDIA_STREAMING.md)
 - [Step 6 comprehensive verification](docs/STEP_6_VERIFICATION.md)
+- [Multimodal AI integration](docs/MULTIMODAL_AI.md)
 - [Media protocol](docs/MEDIA_PROTOCOL.md)
 - [API reference](docs/API.md)
 - [Database infrastructure](docs/DATABASE.md)

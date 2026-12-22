@@ -1,5 +1,6 @@
 import { isUuid } from "@fixora/shared/passport";
 import type { LiveSessionCreate } from "@fixora/shared/live";
+import { isLanguage } from "./auth/profile.ts";
 
 export type LiveMutation =
   | { operation: "create"; body: LiveSessionCreate }
@@ -12,9 +13,12 @@ export function parseLiveMutation(value: unknown): LiveMutation | null {
   if (fields.operation === "create") {
     if (!isUuid(fields.device_id) || typeof fields.camera_consent !== "boolean" ||
       typeof fields.microphone_consent !== "boolean" || (!fields.camera_consent && !fields.microphone_consent)) return null;
+    if ((fields.ai_consent !== undefined && typeof fields.ai_consent !== "boolean") ||
+      (fields.ai_language !== undefined && !isLanguage(fields.ai_language))) return null;
     return {
       operation: "create",
-      body: { device_id: fields.device_id, client_platform: "web", camera_consent: fields.camera_consent, microphone_consent: fields.microphone_consent },
+      body: { device_id: fields.device_id, client_platform: "web", camera_consent: fields.camera_consent, microphone_consent: fields.microphone_consent,
+        ...(fields.ai_consent === true ? { ai_consent: true, ...(isLanguage(fields.ai_language) ? { ai_language: fields.ai_language } : {}) } : {}) },
     };
   }
   if ((fields.operation === "ticket" || fields.operation === "read" || fields.operation === "pause" || fields.operation === "resume") && isUuid(fields.id)) {
