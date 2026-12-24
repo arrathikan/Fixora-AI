@@ -62,6 +62,18 @@ class Settings(BaseSettings):
     gemini_live_text_output_usd_per_million: float = Field(default=7.50, ge=0, le=10_000)
     gemini_live_max_estimated_session_usd: float = Field(default=1.0, gt=0, le=1000)
 
+    knowledge_embedder: Literal["e5", "local"] = "e5"
+    knowledge_model_dir: Path = BACKEND_ROOT / ".venv" / "fixora-e5"
+    knowledge_candidates: int = Field(default=24, ge=4, le=80)
+    knowledge_results: int = Field(default=3, ge=1, le=5)
+    knowledge_rrf_k: int = Field(default=60, ge=1, le=200)
+    knowledge_rerank: bool = True
+    knowledge_chunk_tokens: int = Field(default=480, ge=160, le=800)
+    knowledge_overlap: int = Field(default=32, ge=0, le=80)
+    knowledge_worker_timeout: int = Field(default=100, ge=10, le=300)
+    knowledge_query_timeout: float = Field(default=5, ge=0.25, le=15)
+    knowledge_live_enabled: bool = True
+
     @field_validator("oidc_issuer", "oidc_jwks_url")
     @classmethod
     def validate_oidc_url(cls, value: str | None) -> str | None:

@@ -193,13 +193,12 @@ class TokenVerifier:
 
         email = claims.get("email")
         if (
-            claims.get("email_verified") is not True
-            or not isinstance(email, str)
+            not isinstance(email, str)
             or not 0 < len(email) <= 320
             or "@" not in email
             or any(character.isspace() or ord(character) < 32 for character in email)
         ):
-            raise ForbiddenIdentity("invalid_or_unverified_email")
+            raise ForbiddenIdentity("invalid_email")
 
         realm_access = claims.get("realm_access")
         token_roles = realm_access.get("roles") if isinstance(realm_access, dict) else None

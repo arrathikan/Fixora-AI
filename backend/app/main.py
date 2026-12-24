@@ -10,6 +10,7 @@ from starlette.types import ASGIApp
 from websockets.asyncio.client import connect
 
 from app.api.devices import router as devices_router
+from app.api.knowledge import router as knowledge_router
 from app.api.live import router as live_router
 from app.api.system import root_router, v1_router
 from app.api.users import router as users_router
@@ -52,6 +53,8 @@ def create_app(
         api.state.database = database
         api.state.auth_ip_limiter = RateLimiter(settings.auth_ip_rate_limit_per_minute)
         api.state.auth_user_limiter = RateLimiter(settings.auth_rate_limit_per_minute)
+        api.state.knowledge_upload_limiter = RateLimiter(8)
+        api.state.knowledge_search_limiter = RateLimiter(30)
         api.state.live_runtime = LiveRuntime(
             settings.live_max_connections,
             settings.live_ticket_seconds,
@@ -87,6 +90,7 @@ def create_app(
     api.include_router(users_router)
     api.include_router(devices_router)
     api.include_router(live_router)
+    api.include_router(knowledge_router)
 
     # CORS and request IDs also apply to preflights and FastAPI's unexpected error responses.
     return RequestContextMiddleware(

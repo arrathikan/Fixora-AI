@@ -1,6 +1,8 @@
 import * as AuthSession from "expo-auth-session";
 import * as Crypto from "expo-crypto";
 import * as WebBrowser from "expo-web-browser";
+import { fetch as nativeFetch } from "expo/fetch";
+import { requestKnowledge } from "./knowledge-transport";
 import {
   AuthError, callbackUri, clientId, logoutUri, parseProfile,
   type AuthConfiguration, type AuthIntent, type ProfilePatch, type Session,
@@ -200,6 +202,9 @@ export function createAuthTransport(config: AuthConfiguration): AuthTransport {
       });
     },
     liveRequest(accessToken, path, options) {
+      if (path.startsWith("/api/v1/knowledge/")) {
+        return requestKnowledge(nativeFetch, config.apiBaseUrl, accessToken, path, options);
+      }
       if (!/^\/api\/v1\/live\/sessions(?:$|[/?])/.test(path)) throw new AuthError("Invalid live service request.");
       return fetchJson(config.apiBaseUrl + path, {
         method: options?.method ?? "GET",

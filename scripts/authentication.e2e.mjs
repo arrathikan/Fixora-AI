@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chromium, webkit } from "playwright";
 import { exerciseBrowserLive, exerciseNativeProtocol } from "./live.e2e.mjs";
 import { exerciseBrowserAi } from "./live-ai.e2e.mjs";
+import { exerciseKnowledge } from "./knowledge.e2e.mjs";
 
 const web = process.env.FIXORA_WEB_ORIGIN;
 const issuer = process.env.FIXORA_OIDC_ISSUER;
@@ -283,6 +284,38 @@ try {
   };
   await exerciseBrowserLive({ page, web, deviceId, apiRequest, getToken: getLiveToken });
 
+  stage = "knowledge administration and device-bound retrieval";
+  const adminContext = await browser.newContext();
+  const knowledgePage = await context.newPage();
+  try {
+    const adminPage = await adminContext.newPage();
+    const adminEmail = `fixora-knowledge-${randomBytes(8).toString("hex")}@example.test`;
+    const adminPassword = randomBytes(24).toString("hex");
+    // Only the disposable realm gets this reviewer. Keep the owner's roles unmodified.
+    execFileSync("docker", ["exec", "-i", process.env.FIXORA_KC_CONTAINER, "sh", "-eu", "-c", `
+      read -r account
+      read -r secret
+      kc=/opt/keycloak/bin/kcadm.sh
+      "$kc" config credentials --server http://127.0.0.1:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD"
+      "$kc" create users -r fixora -s username="$account" -s email="$account" -s firstName=Knowledge -s lastName=Reviewer -s enabled=true -s emailVerified=true
+      "$kc" set-password -r fixora --username "$account" --new-password "$secret"
+      "$kc" add-roles -r fixora --uusername "$account" --rolename admin
+    `], { input: `${adminEmail}\n${adminPassword}\n`, stdio: ["pipe", "ignore", "ignore"] });
+    const adminTokens = await nativeGrant(adminPage, adminPassword, adminEmail);
+    await adminContext.clearCookies();
+    await startWebFlow(adminPage, "Sign in");
+    await loginForm(adminPage, adminPassword, adminEmail);
+    await webLocation(adminPage, "/dashboard");
+    await exerciseKnowledge({
+      adminPage, adminToken: adminTokens.access_token, page: knowledgePage,
+      web, deviceId, device: createdDevice, apiRequest, getToken: getLiveToken,
+      setStage: value => { stage = `knowledge: ${value}`; },
+    });
+  } finally {
+    await knowledgePage.close();
+    await adminContext.close();
+  }
+
   if (process.env.FIXORA_AI_E2E === "true") {
     stage = "browser OpenRouter integration with controlled provider fixture";
     const aiContext = await browser.newContext();
@@ -433,7 +466,7 @@ try {
   await webLocation(page, "/dashboard");
   await page.getByRole("link", { name: "Administrator", exact: true }).click();
   await webLocation(page, "/admin");
-  await page.getByRole("heading", { name: "Administrator access verified" }).waitFor();
+  await page.getByRole("heading", { name: "Repair knowledge", exact: true }).waitFor();
   stage = "device passport deletion";
   await page.goto(web + `/my-devices/${deviceId}`);
   await page.getByRole("button", { name: "Delete record Cleaned exterior" }).click();

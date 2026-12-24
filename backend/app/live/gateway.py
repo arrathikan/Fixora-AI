@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import Settings
 from app.core.logging import logger
 from app.db.session import Database
+from app.knowledge.live import ConversationEvidence
 from app.live.adapter import (
     DevelopmentMediaAdapter,
     LiveAIProvider,
@@ -139,6 +140,7 @@ class LiveSocket:
         self.reconnecting = reconnecting
         self.runtime = runtime
         self.provider: LiveAIProvider | None = None
+        self.evidence = ConversationEvidence(self)
         self.provider_start: asyncio.Task | None = None
         self.provider_attempted = False
         self.provider_slot = False
@@ -254,7 +256,22 @@ class LiveSocket:
 
     async def provider_control(self, message: dict) -> None:
         if message.get("type") == "ai_session_ended":
+            await self.evidence.close()
             self.release_provider_slot()
+        if (
+            self.settings.knowledge_live_enabled
+            and self.info.ai_consent
+            and self.authorized_active()
+        ):
+            if (
+                message.get("type") == "input_transcription"
+                and message.get("final")
+                and self.provider
+                and getattr(self.provider, "input_finished", False)
+            ):
+                self.evidence.submit(getattr(self.provider, "input_text", ""))
+            elif message.get("type") == "ai_interrupted":
+                self.evidence.cancel()
         if self.authorized_active():
             if message.get("type") == "usage_update":
                 estimate = self.estimate(
@@ -336,6 +353,7 @@ class LiveSocket:
             await self.send({"type": "ai_unavailable", "code": reason}, active_only=True)
 
     async def stop_provider(self, *, paused: bool = False) -> None:
+        await self.evidence.close()
         task, self.provider_start = self.provider_start, None
         if task is not None:
             if not task.done():

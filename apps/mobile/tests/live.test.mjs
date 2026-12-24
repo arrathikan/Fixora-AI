@@ -71,11 +71,12 @@ test("native AI creation requires the server to preserve the user's explicit AI 
   await assert.rejects(createLiveApi(async () => envelope(session())).create(aiData), /different AI consent/);
 });
 
-function fixture({ prepare } = {}) {
+function fixture({ prepare, searchKnowledge } = {}) {
   const controls = [], connections = [], images = [], audioChunks = [], played = [], playbackRates = [], duplexModes = [];
   let options, capture, playback, closes = 0, cleared = 0, microphoneStops = 0, ended = 0;
   let fields = {};
   const api = {
+    searchKnowledge,
     create: async body => { fields = { ...body }; return session("created", fields); },
     get: async () => session("active", { ...fields, connected_at: date }),
     ticket: async () => ({ ticket: "a".repeat(48), expires_at: date }),
@@ -100,6 +101,52 @@ function fixture({ prepare } = {}) {
     message: event => options.onEvent({ v: 1, ...event }),
     get closes() { return closes; }, get cleared() { return cleared; }, get microphoneStops() { return microphoneStops; }, get ended() { return ended; } };
 }
+
+const abstention = { status: "insufficient_evidence", message: "No reviewed evidence.", manufacturer: "Fixture", model: "A-1", answer: null, citations: [] };
+
+test("automatic evidence belongs to a final consented turn and clears on interruption and pause", async () => {
+  for (const body of [data, aiData]) {
+    const { controller, message, event } = fixture();
+    controller.focus(); await controller.start(body); await turn();
+    message({ type: "ai_ready" });
+    const evidence = { type: "knowledge_result", result: abstention };
+    message({ type: "input_transcription", text: "Question", final: false });
+    message(evidence);
+    assert.equal(controller.getSnapshot().knowledge, null);
+    message({ type: "input_transcription", text: "", final: true });
+    message(evidence);
+    assert.equal(controller.getSnapshot().knowledge, body.ai_consent ? abstention : null);
+    message({ type: "ai_interrupted" });
+    assert.equal(controller.getSnapshot().knowledge, null);
+    message({ type: "input_transcription", text: "Next question", final: true });
+    message(evidence);
+    event("paused");
+    message(evidence);
+    assert.equal(controller.getSnapshot().knowledge, null);
+    controller.leave();
+  }
+});
+
+test("late REST responses cannot restore evidence after edits, new searches or suspension", async () => {
+  const requests = [];
+  const { controller } = fixture({ searchKnowledge: (...args) => new Promise(resolve => requests.push({ args, resolve })) });
+  controller.focus(); await controller.start(data); await turn();
+  const first = controller.ask("Earlier", "", "ta");
+  const second = controller.ask("Later", "A.5", "si");
+  assert.equal(requests[0].args[4].aborted, true);
+  assert.deepEqual(requests[1].args.slice(0, 4), [deviceId, "si", "Later", "A.5"]);
+  requests[1].resolve(abstention); await second;
+  requests[0].resolve({ ...abstention, status: "unavailable" }); await first;
+  assert.equal(controller.getSnapshot().knowledge, abstention);
+  controller.clearKnowledge();
+  assert.equal(controller.getSnapshot().knowledge, null);
+  const pending = controller.ask("Device question", "", "en");
+  controller.suspend();
+  assert.equal(requests[2].args[4].aborted, true);
+  requests[2].resolve(abstention); await pending;
+  assert.equal(controller.getSnapshot().knowledge, null);
+  assert.equal(controller.getSnapshot().searchState, "idle");
+});
 
 test("mobile media operates only with explicit authorization and never restores capture automatically after a network interruption", async () => {
   const test = fixture();

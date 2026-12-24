@@ -6,6 +6,7 @@
   "exports": {
     "./features": "./src/features.ts",
     "./health": "./src/health.ts",
+    "./knowledge": "./src/knowledge.ts",
     "./live": "./src/live.ts",
     "./passport": "./src/passport.ts",
     "./tokens": "./src/tokens.ts",
