@@ -142,18 +142,21 @@ async def test_malformed_deep_jwks_returns_503(signing_key):
 @pytest.mark.parametrize(
     "claim_changes",
     [
-        {"email_verified": False},
-        {"email_verified": "true"},
         {"email": ""},
         {"realm_access": {"roles": ["realm-management"]}},
         {"realm_access": {"roles": "admin"}},
     ],
 )
-async def test_identity_must_be_verified_and_have_application_role(
+async def test_identity_must_have_valid_email_and_application_role(
     verifier, signing_key, claim_changes
 ):
     with pytest.raises(ForbiddenIdentity):
         await verifier.verify(signing_key.token(**claim_changes))
+
+
+async def test_identity_allows_unverified_email(verifier, signing_key):
+    identity = await verifier.verify(signing_key.token(email_verified=False))
+    assert identity.email == "fixture@example.test"
 
 
 async def test_rotation_and_unavailability(

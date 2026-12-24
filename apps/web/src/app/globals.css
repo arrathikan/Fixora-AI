@@ -377,3 +377,27 @@ button:disabled { opacity: .62; }
   .nav-link[aria-current="page"] { border-inline-start-color: Highlight; }
   :focus-visible { outline-color: Highlight; }
 }
+
+.knowledge-block { display: grid; gap: var(--space-sm); min-inline-size: 0; overflow-wrap: anywhere; }
+.knowledge-block > summary, .knowledge-block summary { cursor: pointer; color: var(--fx-primary); font-weight: var(--type-semibold); padding-block: .6rem; }
+.knowledge-block > article, .knowledge-block > details { border-block-start: 1px solid var(--fx-border); padding-block-start: var(--space-md); }
+.knowledge-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: var(--space-sm); padding: var(--space-md); background: var(--fx-subtle); border-inline-start: .2rem solid var(--fx-primary); }
+.knowledge-figure { inline-size: 100%; block-size: auto; max-block-size: 65vh; object-fit: contain; }
+.knowledge-grid { display: grid; gap: var(--space-md); grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
+.knowledge-grid > * { min-inline-size: 0; }
+.knowledge-block progress { inline-size: 100%; accent-color: var(--fx-primary); }
+.knowledge-block input[type=file] { max-inline-size: 100%; }
+
+.knowledge-block :is(fieldset, input, textarea, select, .auth-field, dd) { min-inline-size: 0; }
+.knowledge-block summary, details.live-panel > summary { cursor: pointer; }
+.knowledge-block details[open] > summary { margin-block-end: var(--space-sm); }
+.knowledge-block a { overflow-wrap: anywhere; }
+.knowledge-upload[open] > summary { margin-block-end: var(--space-lg); }
+.knowledge-upload legend { font-weight: var(--type-semibold); margin-block: var(--space-sm); }
+.knowledge-block .auth-field textarea { white-space: pre-wrap; }
+.knowledge-block input::file-selector-button { cursor: pointer; color: var(--fx-primary); font-weight: var(--type-semibold); padding-inline-end: .5rem; }
+.knowledge-block .auth-field > :is(input, textarea, select) { max-inline-size: 100%; }
+.knowledge-block > :is(article,figure) { padding-block: .75rem; }
+.knowledge-block > article + article { border-block-start: 1px solid var(--fx-border); }
+.knowledge-block > figure { margin: 0; }
+.knowledge-block .auth-field input[type="file"] { padding-inline: .4rem; }

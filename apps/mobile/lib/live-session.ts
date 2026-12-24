@@ -3,6 +3,8 @@ import {
   type LiveSession, type LiveSessionCreate, type LiveStatus, type LiveTicket,
 } from "@fixora/shared/live";
 import type { LiveApi } from "./live-api.ts";
+import type { KnowledgeResult } from "@fixora/shared/knowledge";
+import type { LiveLanguage } from "@fixora/shared/live";
 
 type Connection = Pick<LiveConnection, "start" | "stop" | "sendControl" | "canSendMedia" | "sendAudio" | "sendImage">;
 type ConnectOptions = {
@@ -25,6 +27,8 @@ export function terminal(status: LiveStatus): boolean {
 }
 
 type Snapshot = {
+  knowledge: KnowledgeResult | null;
+  searchState: "idle" | "searching" | "failed";
   session: LiveSession | null;
   link: LiveConnectionState;
   camera: boolean;
@@ -73,7 +77,7 @@ function providerMessage(code: string) {
 
 const initial: Snapshot = { session: null, link: "idle", camera: false, microphone: false, microphoneStarting: false,
   playback: "idle", level: 0, audioAcknowledged: 0, imageAcknowledged: 0, dropped: 0, discontinuities: 0, busy: false, error: null,
-  aiStatus: "off", aiSpeaking: false, aiNotice: null, transcript: [], usage: null };
+  aiStatus: "off", aiSpeaking: false, aiNotice: null, transcript: [], usage: null, knowledge: null, searchState: "idle" };
 
 /** Owns exactly one connection and one native media engine for a focused screen. */
 export class NativeLiveSession {
@@ -101,6 +105,8 @@ export class NativeLiveSession {
   private pendingAiAudio: Uint8Array[] = [];
   private pendingAiBytes = 0;
   private transcriptId = 0;
+  private search: AbortController | null = null;
+  private awaitingEvidence = false;
 
   constructor(api: LiveApi, audio: Audio, origin: string, allowInsecure: boolean,
     connect: (options: ConnectOptions) => Connection = options => new LiveConnection(options)) {
@@ -119,6 +125,30 @@ export class NativeLiveSession {
 
   focus() { this.foreground = true; }
 
+  clearKnowledge() {
+    this.search?.abort();
+    this.search = null;
+    this.awaitingEvidence = false;
+    this.set({ knowledge: null, searchState: "idle" });
+  }
+
+  async ask(query: string, code: string, language: LiveLanguage) {
+    const session = this.snapshot.session;
+    if (!session || !this.active() || terminal(session.status) || this.snapshot.busy) return;
+    this.clearKnowledge();
+    const request = new AbortController();
+    this.search = request;
+    this.set({ searchState: "searching" });
+    try {
+      const knowledge = await this.api.searchKnowledge(session.device_id, language, query, code, request.signal);
+      if (!request.signal.aborted && this.active()) this.set({ knowledge, searchState: "idle" });
+    } catch {
+      if (!request.signal.aborted && this.active()) this.set({ knowledge: null, searchState: "failed" });
+    } finally {
+      if (this.search === request) this.search = null;
+    }
+  }
+
   private stopAudio() {
     const generation = ++this.mediaGeneration;
     this.aiPlaybackGeneration++;
@@ -134,6 +164,7 @@ export class NativeLiveSession {
   }
 
   private stopMedia() {
+    this.clearKnowledge();
     this.connection?.sendControl("camera_disabled");
     this.connection?.sendControl("microphone_disabled");
     this.providerReady = false;
@@ -257,6 +288,7 @@ export class NativeLiveSession {
       const session = await this.api.get(id);
       const previous = this.snapshot.session;
       if (previous?.id === id && (!terminal(previous.status) || terminal(session.status))) {
+        if (terminal(session.status)) this.clearKnowledge();
         this.set({ session, ...(terminal(session.status) ? { link: "ended" } : {}) });
       }
     } catch { /* The connection state still reflects the loss of service. */ }
@@ -270,6 +302,7 @@ export class NativeLiveSession {
       this.counts.discontinuities += Number(Boolean(event.discontinuity));
       this.publishCounts();
     } else if (event.type === "session_end" && this.snapshot.session) {
+      this.clearKnowledge();
       if (terminal(event.status)) this.set({ session: { ...this.snapshot.session, status: event.status } });
       void this.refreshSession(this.snapshot.session.id);
     } else if (event.type === "session_ready" && this.snapshot.session) {
@@ -284,7 +317,10 @@ export class NativeLiveSession {
   private receiveAiEvent(event: LiveEvent) {
     switch (event.type) {
       case "ai_ready":
-        if (event.context_reset) this.clearAiPlayback();
+        if (event.context_reset) {
+          this.clearKnowledge();
+          this.clearAiPlayback();
+        }
         this.providerReady = true;
         this.set({ aiStatus: "ready", aiNotice: event.context_reset ? "The AI connection restarted. Earlier conversation context may be lost." : null,
           ...(event.context_reset ? { transcript: [] } : {}) });
@@ -293,8 +329,15 @@ export class NativeLiveSession {
         if (this.providerReady) this.set({ aiStatus: event.state });
         break;
       case "input_transcription":
-        if (!this.providerReady) return;
+        if (!this.providerReady || !this.active() || this.snapshot.busy) return;
+        this.clearKnowledge();
+        this.awaitingEvidence = event.final;
         this.appendTranscript("user", event.text, event.final);
+        break;
+      case "knowledge_result":
+        if (!this.active() || !this.providerReady || !this.awaitingEvidence || this.snapshot.busy) return;
+        this.awaitingEvidence = false;
+        this.set({ knowledge: event.result });
         break;
       case "output_transcription":
         // The backend releases approved, complete transcripts before spoken output.
@@ -306,6 +349,7 @@ export class NativeLiveSession {
         this.set({ aiNotice: null });
         break;
       case "ai_interrupted":
+        this.clearKnowledge();
         this.clearAiPlayback();
         this.set({ aiStatus: this.providerReady ? "ready" : this.snapshot.aiStatus });
         break;
@@ -318,6 +362,7 @@ export class NativeLiveSession {
           estimate: event.estimated_cost_usd } });
         break;
       case "provider_error":
+        this.clearKnowledge();
         this.clearAiPlayback();
         this.set({ aiNotice: providerMessage(event.code), aiStatus: this.providerReady ? "ready" : this.snapshot.aiStatus });
         break;

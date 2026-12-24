@@ -9,7 +9,7 @@ const feedback: Record<string, string> = {
   expired: "Your session has expired. Please sign in to continue.",
   authentication: "Sign-in could not be completed. Please try again.",
   unavailable: "Authentication or your profile service is temporarily unavailable. Please try again.",
-  forbidden: "Your account is unable to access the workspace. Verify your email or contact support if this continues.",
+  forbidden: "Your account is unable to access the workspace. Contact support if this continues.",
   logout: "Your Fixora session ended. The identity provider could not confirm sign-out.",
 };
 

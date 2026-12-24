@@ -12,13 +12,13 @@ export type BackendResult<T> =
   | { kind: "rate-limited" }
   | { kind: "unavailable" };
 
-type BackendOptions = { patch?: ProfileUpdate; body?: object; method?: "GET" | "POST" | "PATCH" | "DELETE"; fetcher?: typeof fetch };
+type BackendOptions = { image?: boolean; patch?: ProfileUpdate; body?: object; method?: "GET" | "POST" | "PATCH" | "DELETE"; fetcher?: typeof fetch };
 
 export async function requestBackend<T>(
   path: string,
   tokens: SessionTokens,
   decode: (value: unknown) => T | null,
-  { patch, body = patch, method = patch ? "PATCH" : "GET", fetcher = fetch }: BackendOptions = {},
+  { patch, body = patch, method = patch ? "PATCH" : "GET", fetcher = fetch, image = false }: BackendOptions = {},
 ): Promise<BackendResult<T>> {
   try {
     const response = await fetcher(new URL(path, apiBase()), {
@@ -26,7 +26,7 @@ export async function requestBackend<T>(
       headers: {
         Authorization: `Bearer ${tokens.accessToken}`,
         ...(body ? { "Content-Type": "application/json" } : {}),
-        Accept: "application/json",
+        Accept: image ? "image/png" : "application/json",
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       redirect: "error",
@@ -47,7 +47,7 @@ export async function requestBackend<T>(
     if (response.status === 429) return { kind: "rate-limited" };
     if (!response.ok) return { kind: "unavailable" };
 
-    const data = decode(response.status === 204 ? undefined : await response.json());
+    const data = decode(image ? response : response.status === 204 ? undefined : await response.json());
     return data === null ? { kind: "unavailable" } : { kind: "ok", data };
   } catch {
     return { kind: "unavailable" };

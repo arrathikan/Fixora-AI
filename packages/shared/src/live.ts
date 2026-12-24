@@ -1,4 +1,5 @@
 import { isUuid } from "./passport.ts";
+import { decodeKnowledgeResult, type KnowledgeResult } from "./knowledge.ts";
 
 export const liveStatuses = ["created", "connecting", "active", "paused", "disconnected", "reconnecting", "completed", "cancelled", "failed", "expired"] as const;
 export type LiveStatus = typeof liveStatuses[number];
@@ -15,6 +16,7 @@ export type LiveSessionPage = { items: LiveSession[]; total: number; limit: numb
 export type LiveTicket = { ticket: string; expires_at: string };
 export type LiveControl = "camera_enabled" | "camera_disabled" | "microphone_enabled" | "microphone_disabled" | "pause" | "resume" | "heartbeat" | "session_end" | "test_audio";
 export type LiveEvent =
+  | { v: 1; type: "knowledge_result"; result: KnowledgeResult }
   | { v: 1; type: "session_ready" | "connection_status" | "session_end"; status: LiveStatus; session_id?: string }
   | { v: 1; type: "heartbeat" }
   | { v: 1; type: "media_acknowledgement"; media: "audio" | "image"; sequence: number; dropped?: boolean; discontinuity?: boolean }
@@ -164,10 +166,12 @@ export function decodeMedia(buffer: ArrayBuffer): MediaPacket {
 }
 
 export function decodeLiveEvent(raw: string): LiveEvent {
-  if (raw.length > 4096) return invalid();
+  if (raw.length > 256 * 1024) return invalid();
   const value: unknown = JSON.parse(raw);
   if (!object(value) || value.v !== 1) return invalid();
   const type = value.type;
+  if (type === "knowledge_result") return { v: 1, type, result: decodeKnowledgeResult(value.result) };
+  if (raw.length > 4096) return invalid();
   if (type === "heartbeat") return { v: 1, type };
   if ((type === "session_ready" || type === "connection_status" || type === "session_end") && isStatus(value.status) && (value.session_id === undefined || isUuid(value.session_id))) {
     return { v: 1, type, status: value.status, ...(value.session_id ? { session_id: value.session_id } : {}) };

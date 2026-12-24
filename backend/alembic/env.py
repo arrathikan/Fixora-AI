@@ -8,6 +8,7 @@ from sqlalchemy.pool import NullPool
 from alembic import context
 from app.db.base import APPLICATION_SCHEMA, MIGRATION_SCHEMA, Base
 from app.db.config import MigrationSettings
+from app.knowledge.tables import tables as knowledge_tables  # noqa: F401
 from app.models.device import Device as Device
 from app.models.device import DeviceModel as DeviceModel
 from app.models.device import PassportRecord as PassportRecord

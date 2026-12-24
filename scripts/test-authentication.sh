@@ -7,6 +7,7 @@ project="fixora-auth-test-$suffix"
 test_dir=$(mktemp -d)
 chmod 700 "$test_dir"
 backend_pid=
+worker_pid=
 web_pid=
 resource_pid=
 
@@ -80,11 +81,12 @@ cleanup() {
         awk '/"event": "auth_rejected"/ { print }' "$test_dir/backend.log"
     fi
     if [ -n "$web_pid" ]; then kill "$web_pid" 2>/dev/null || true; wait "$web_pid" 2>/dev/null || true; fi
+    if [ -n "$worker_pid" ]; then kill "$worker_pid" 2>/dev/null || true; wait "$worker_pid" 2>/dev/null || true; fi
     if [ -n "$backend_pid" ]; then kill "$backend_pid" 2>/dev/null || true; wait "$backend_pid" 2>/dev/null || true; fi
     if ! compose --profile auth --profile auth-mail --profile mobile-lan down --volumes; then
         result=1
     fi
-    rm -f "$test_dir/backend.log" "$test_dir/web.log"
+    rm -f "$test_dir/backend.log" "$test_dir/web.log" "$test_dir/worker.log"
     rmdir "$test_dir"
     exit "$result"
 }
@@ -126,6 +128,7 @@ export FIXORA_MIGRATION_DB_RUNTIME_ROLE="$FIXORA_DB_USER"
 export FIXORA_ENV=test FIXORA_HOST=127.0.0.1
 # Never connect to a paid or external AI provider during the integration suite.
 export FIXORA_GEMINI_LIVE_ENABLED=false OPENROUTER_API_KEY=
+export FIXORA_KNOWLEDGE_EMBEDDER=local
 export FIXORA_AI_E2E="${FIXORA_AI_E2E:-true}"
 export FIXORA_LIVE_SESSION_MAX_SECONDS=1800 FIXORA_LIVE_TICKET_SECONDS=30
 export FIXORA_LIVE_HEARTBEAT_TIMEOUT_SECONDS=30 FIXORA_LIVE_RECONNECT_TIMEOUT_SECONDS=120 FIXORA_LIVE_MAX_CONNECTIONS=32
@@ -144,6 +147,8 @@ fi
 (cd backend && exec .venv/bin/python -m "$backend_module") > "$test_dir/backend.log" 2>&1 &
 backend_pid=$!
 curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$FIXORA_API_BASE_URL/api/v1/ready" -o /dev/null
+(cd backend && exec .venv/bin/python -m app.knowledge.worker) > "$test_dir/worker.log" 2>&1 &
+worker_pid=$!
 
 if [ "${FIXORA_WEB_BUILD_MODE:-}" = webpack ]; then
     npm run build --workspace @fixora/web -- --webpack
@@ -170,7 +175,21 @@ if [ "${FIXORA_LIVE_QA_SOAK_SECONDS:-0}" -gt 0 ]; then
     ) &
     resource_pid=$!
 fi
+kill -0 "$worker_pid"
 node scripts/authentication.e2e.mjs
+kill -0 "$worker_pid"
+# Verify actual storage independently of the worker's HTTP progress report.
+indexed=$(compose exec -T postgres psql -XAtq -U "$FIXORA_POSTGRES_USER" -d "$FIXORA_POSTGRES_DATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+SELECT count(*) >= 2 AND bool_and(e.model = 'fixora/concept-hash'
+    AND extensions.vector_dims(e.embedding) = 384 AND extensions.vector_norm(e.embedding) > 0)
+FROM fixora.knowledge_chunk c
+JOIN fixora.knowledge_embedding e ON e.id = c.embedding_id
+JOIN fixora.knowledge_version v ON v.id = c.version_id
+WHERE v.filename = 'synthetic-monitor.pdf';
+SQL
+)
+test "$indexed" = t
+echo "Verified persisted offline pgvector embeddings for the synthetic knowledge document."
 python3 - "$test_dir/backend.log" <<'PY'
 import json
 import sys

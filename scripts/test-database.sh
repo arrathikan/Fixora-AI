@@ -55,12 +55,16 @@ export FIXORA_MIGRATION_DB_DATABASE="$FIXORA_DB_DATABASE"
 export FIXORA_MIGRATION_DB_SSLMODE=disable
 export FIXORA_MIGRATION_DB_RUNTIME_ROLE="$FIXORA_DB_USER"
 
-uv run --directory backend --locked pytest integration_tests
+if [ "${1:-}" = "--evaluate" ]; then
+    uv run --directory backend --locked pytest -s evaluation/test_retrieval.py
+else
+    uv run --directory backend --locked pytest integration_tests
+fi
 compose restart postgres
 compose up --no-build --wait --wait-timeout 90 postgres
 FIXORA_MIGRATION_DB_PORT=$(get_port)
 revision=$(uv run --directory backend --locked alembic current)
-if [ "$revision" != '0005 (head)' ]; then
+if [ "$revision" != '0006 (head)' ]; then
     echo "The latest revision was not preserved across restart" >&2
     exit 1
 fi

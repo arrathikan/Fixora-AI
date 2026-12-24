@@ -7,6 +7,7 @@ import { AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from "
 import { useCameraPermission } from "react-native-vision-camera";
 import { useAuth } from "../components/auth-provider";
 import { LiveCamera } from "../components/live-camera";
+import { LiveKnowledge } from "../components/live-knowledge";
 import { errorMessage } from "../components/passport-forms";
 import { useTheme } from "../components/providers";
 import { ActionButton, BackendBadge, Body, Panel, Screen, ScreenHeading, SectionTitle, StatusBadge } from "../components/ui";
@@ -176,6 +177,7 @@ export default function LiveRepairScreen() {
       </Panel>
       <Panel><SectionTitle>Optional AI conversation</SectionTitle>
         <Body>Enabling AI sends the permitted camera samples, microphone audio and relevant device passport context through OpenRouter to Google’s Gemini Live model. External retention and processing depend on endpoint, account settings and applicable free or paid service terms. Fixora keeps no raw media or transcript history.</Body>
+        <Body>Fixora uses final speech transcripts to search reviewed references for this device. Read the safety warnings before using a reviewed excerpt.</Body>
         <Body>AI replies are restricted to device observations, symptom collection and safe clarifying questions. Checked replies may be buffered briefly before playback. For hazardous repairs seek qualified professional help.</Body>
         <ActionButton title="OpenRouter privacy policy" onPress={() => { void Linking.openURL("https://openrouter.ai/privacy").catch(() => {}); }} />
         <ActionButton title="Google AI service terms" onPress={() => { void Linking.openURL("https://ai.google.dev/gemini-api/terms").catch(() => {}); }} />
@@ -200,6 +202,9 @@ export default function LiveRepairScreen() {
       <Body>{cameraReady ? (session ? "Sampling enabled" : "Local preview only") : "Opening camera…"}</Body>
       <ActionButton title={`Switch to ${facing === "back" ? "front" : "rear"} camera`} onPress={() => { setCameraReady(false); setFacing(value => value === "back" ? "front" : "back"); }} />
     </Panel>}
+
+    {foreground && session && connected && !finished && !state.busy && selected?.id === session.device_id &&
+      <LiveKnowledge key={session.id} device={selected} controller={controller} state={state} language={session.ai_language ?? aiLanguage} />}
 
     {!session && !params.session && <ActionButton primary title={state.busy ? "Creating session…" : "Start Live Session"}
       disabled={!foreground || state.busy || permissionBusy || !selected || (!cameraConsent && !microphoneConsent) || (cameraConsent && !cameraPermission.hasPermission)}
